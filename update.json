@@ -1,17 +1,17 @@
 {
     "version":  "2.0",
     "min_version":  "0",
-    "notes":  "Что нового",
+    "notes":  "Обновления ставятся в папку, откуда запущен клиент. Исправлено ложное сообщение об установке.",
     "files":  [
                   {
                       "path":  "ZenClient/ZenClient.dll",
-                      "size":  1953280,
-                      "sha256":  "c2252dca7d83de25d764618ca5ec7b6fe72905b4ff9935a1f796d5f920511a8e"
+                      "size":  1955840,
+                      "sha256":  "fed3912aa2e9b29a830b3430e5eb1e1f50f87c1fb8774aa5b4eba587241c07b9"
                   },
                   {
                       "path":  "ZenClient.exe",
                       "size":  1115648,
-                      "sha256":  "f348ef54121f080f37a90be06eaf7bba276c4b3c813ba0dab10ed79be7faa261"
+                      "sha256":  "0f4035b1d527b24dc350c61ff7dccba38a4572c871dba4e09f7cd9da0b2ab4ba"
                   }
               ]
 }

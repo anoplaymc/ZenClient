@@ -347,10 +347,10 @@ static void Shots(const std::string& dir) {
     ProfileSave("Стелс", nullptr); g_cfg.accent[0] = 0.9f; g_cfg.god = true; ProfileSave("Весёлый", nullptr); ProfileDescribe("Стелс", "Невидимость и тихие шаги", nullptr);
     g_cfgSel = "Стелс"; tall("cf", 6, 1900); flush("tab_theme_configs");
     Fresh(); g_cfg.watermark = false; g_cfg.toastColOn = true; Toast("Доступно обновление 1.3", TK_Info, TC_Updates); Toast("Не удалось прочитать файл", TK_Error, TC_Configs); g_toasts.clear(); tall("n", 8, 1500);
-    Release("1.3", "1.0"); UpdateCheck(); WaitUp(); g_toasts.clear(); tall("m", 7, 1500); flush("tab_notify_updates");
+    Release("9.0", "1.0"); UpdateCheck(); WaitUp(); g_toasts.clear(); tall("m", 7, 1500); flush("tab_notify_updates");
     g_w = 1920; g_h = 1080; UiOnResize(g_w, g_h); UiSetMenuOpen(false); Fresh(); g_cfg.customUi = true; FakeMenu(); g_updReminded = false; Frame(80);
     { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
-    g_upBroken = true; Release("1.3", "1.3"); UpdateCheck(); WaitUp(); Frame(60); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
+    g_upBroken = true; Release("9.0", "9.0"); UpdateCheck(); WaitUp(); Frame(60); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
     g_upBroken = false; UpdateInstall(); WaitUp(); Frame(60); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
     SavePng(Grid(tabs, 3, 1), dir + "\\updates.png"); tabs.clear(); g_gateSkipped = true; Frame(60);
     for (int s = 0; s < 9; ++s) { Fresh(); g_cfg.watermark = false; g_cfg.cuiSubTab = s; g_cfg.cuiBg = 4; g_cfg.cuiPattern = 1; tall("i", 3, 1250); if (s % 3 == 2) flush("tab_interface_" + std::to_string(s / 3)); }

@@ -21,7 +21,14 @@ Shared& G() { static Shared* s = new Shared; return *s; }   // never destroyed: 
 
 std::string StageDir() { return g_baseDir + "update\\"; }
 std::string Base(const std::string& p) { size_t i = p.find_last_of('/'); return i == std::string::npos ? p : p.substr(i + 1); }
-std::string Target(std::string p) { for (char& c : p) if (c == '/') c = '\\'; return g_baseDir + "..\\" + p; }
+// "ZenClient/..." of the repository is the folder ZenClient.dll was loaded from, wherever it is and whatever its name;
+// the other files (the launcher) lie one level above it.
+bool InClient(const std::string& p) { return p.compare(0, 10, "ZenClient/") == 0; }
+std::string Target(std::string p) {
+    p = InClient(p) ? p.substr(10) : "..\\" + p;
+    for (char& c : p) if (c == '/') c = '\\';
+    return g_baseDir + p;
+}
 bool Exists(const std::string& p) { return GetFileAttributesW(WidePath(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
 bool Move(const std::string& a, const std::string& b) { return MoveFileExW(WidePath(a).c_str(), WidePath(b).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0; }
 
@@ -86,8 +93,19 @@ void DoInstall() {
     std::vector<UpFile> changed;
     uint64_t total = 0, done = 0;
     std::string text, err;
-    for (auto& f : man.files)
+    // update.json may promise a version that the DLL next to it does not have: installing it would change nothing
+    auto stale = [&](const UpFile& f) {
+        if (f.path != "ZenClient/ZenClient.dll" || text.find("ZenClient " + man.version + " starting") != std::string::npos) return false;
+        LOG("update: ZenClient.dll of the repository is not version %s", man.version.c_str());
+        { std::lock_guard<std::mutex> lk(G().m); G().info.required = false; }
+        Finish(UpState::Failed, "В репозитории лежит ZenClient.dll другой версии, не " + man.version);
+        return true;
+    };
+    for (auto& f : man.files) {
+        if (!InClient(f.path) && !Exists(Target(f.path))) continue;    // the client is started without the launcher: do not litter
         if (!ReadFileU8(Target(f.path), text) || Sha256Hex(text) != f.sha256) { changed.push_back(f); total += f.size; }
+        else if (stale(f)) return;
+    }
     for (auto& f : changed) {
         int status = 0;
         auto got = [&](uint64_t n) { std::lock_guard<std::mutex> lk(G().m); G().info.progress = (float)((double)(done + n) / total); };
@@ -98,12 +116,13 @@ void DoInstall() {
             Finish(UpState::Failed, Base(f.path) + " не совпал с update.json. Попробуйте через 5 минут");
             return;
         }
+        if (stale(f)) return;
         if (!WriteFileUtf8(StageDir() + Base(f.path), text)) { Finish(UpState::Failed, "Не удалось записать файл: нет места или прав на папку игры"); return; }
         done += f.size;
     }
     if (!UpdateApply(changed, &err)) { Finish(UpState::Failed, err); return; }
     WriteFileUtf8(StageDir() + "installed.txt", man.version);
-    LOG("update: %s installed, %zu files", man.version.c_str(), changed.size());
+    LOG("update: %s installed to %s, %zu files", man.version.c_str(), g_baseDir.c_str(), changed.size());
     Finish(UpState::Ready);
 }
 

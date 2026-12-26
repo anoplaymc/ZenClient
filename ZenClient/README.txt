@@ -1,4 +1,4 @@
-ZenClient 1.2 — мод-меню для Granny Legacy
+ZenClient 2.0 — мод-меню для Granny Legacy
 ==========================================
 
 ЗАПУСК
@@ -128,6 +128,8 @@ Windows: просто запустите ZenClient.exe или ZenClient.bat.
 
   КАК ВЫПУСТИТЬ ОБНОВЛЕНИЕ
   1. Поднять номер в source\src\version.hpp и собрать проект (build.ps1).
+     Менять номер только в update.json или на GitHub бесполезно: версия записана
+     внутри ZenClient.dll.
   2. В папке source\tools выполнить:
      обычное:       powershell -ExecutionPolicy Bypass -File New-Update.ps1 -Notes "Что нового"
      обязательное:  то же самое с -Required в конце

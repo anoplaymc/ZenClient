@@ -14,6 +14,7 @@ static int g_bad = 0, g_all = 0;
 void Toast(const std::string&, int, int) {}
 
 static std::map<std::string, std::string> g_server;
+static const std::string kNew = "..ZenClient 9.0 starting..";
 static int g_code = 0;
 static std::string g_ref = ZEN_BRANCH;
 static const std::string kRaw = "https://raw.githubusercontent.com/" ZEN_REPO "/";
@@ -40,7 +41,7 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     // one mode = one launch of the game: the updater keeps its state until the process ends
     std::string game = std::string(argv[1]) + "\\", mode = argc > 2 ? argv[2] : "basic", err;
-    g_baseDir = game + "ZenClient\\";
+    g_baseDir = game + (mode == "moved" ? "Мой клиент\\" : "ZenClient\\");
     CreateDirectoryW(WidePath(game).c_str(), nullptr);
     CreateDirectoryW(WidePath(g_baseDir).c_str(), nullptr);
     g_updateFetch = [](const std::string& url, uint64_t limit, const std::function<void(uint64_t)>& got, std::string& out, int& status) {
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     };
     std::string dll = g_baseDir + "ZenClient.dll", exe = game + "ZenClient.exe", ini = g_baseDir + "config.ini";
     auto reset = [&] { WriteFileUtf8(dll, "old dll"); WriteFileUtf8(exe, "old exe"); WriteFileUtf8(ini, "god=1\n"); };
-    const std::map<std::string, std::string> good = {{"ZenClient/ZenClient.dll", "new dll"}, {"ZenClient.exe", "new exe!"}};
+    const std::map<std::string, std::string> good = {{"ZenClient/ZenClient.dll", kNew}, {"ZenClient.exe", "new exe!"}};
 
     if (mode == "basic") {
         CHECK(VersionCompare("1.2", "1.10") < 0); CHECK(VersionCompare("1.2", "1.2.0") == 0); CHECK(VersionCompare("2", "1.9.9") > 0); CHECK(VersionCompare("1.2.1", "1.2") > 0);
@@ -83,28 +84,28 @@ int main(int argc, char** argv) {
         // optional: found, but waits for the button
         Publish("9.0", "1.0", good); UpdateCheck();
         UpInfo u = Wait();
-        CHECK(u.state == UpState::Available && u.found && !u.required && u.version == "9.0" && u.notes == "Новое" && u.bytes == 15);
+        CHECK(u.state == UpState::Available && u.found && !u.required && u.version == "9.0" && u.notes == "Новое" && u.bytes == kNew.size() + 8);
         int rq = g_requests; Sleep(50); CHECK(g_requests == rq && Slurp(dll) == "old dll");
 
         // damaged, missing and oversized downloads change nothing
         std::string url = kRaw + g_ref + "/ZenClient/ZenClient.dll";
-        g_server[url] = "bad dll"; UpdateInstall(); u = Wait(); CHECK(u.state == UpState::Failed && u.found);
+        g_server[url] = std::string(kNew.size(), 'x'); UpdateInstall(); u = Wait(); CHECK(u.state == UpState::Failed && u.found);
         g_server[url] = "new dll and more"; UpdateInstall(); CHECK(Wait().state == UpState::Failed);
         g_server.erase(url); UpdateInstall(); CHECK(Wait().state == UpState::Failed);
         g_code = 0; UpdateInstall(); CHECK(Wait().state == UpState::Failed); g_code = 200;
         CHECK(Slurp(dll) == "old dll" && Slurp(exe) == "old exe" && !Has(dll + ".old"));
         // a file that cannot be replaced: the other one is put back
-        g_server[url] = "new dll";
+        g_server[url] = kNew;
         HANDLE h = CreateFileW(WidePath(dll).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         UpdateInstall(); CHECK(Wait().state == UpState::Failed);
         CloseHandle(h);
         CHECK(Slurp(dll) == "old dll" && Slurp(exe) == "old exe");
         // retry works
         UpdateInstall(); CHECK(Wait().state == UpState::Ready);
-        CHECK(Slurp(dll) == "new dll" && Slurp(exe) == "new exe!" && Slurp(ini) == "god=1\n");
+        CHECK(Slurp(dll) == kNew && Slurp(exe) == "new exe!" && Slurp(ini) == "god=1\n");
         CHECK(Slurp(g_baseDir + "update\\installed.txt") == "9.0");
         rq = g_requests; UpdateCheck(); UpdateInstall(); Sleep(30); CHECK(g_requests == rq && UpdateGet().state == UpState::Ready);
-        UpdateTidy(); CHECK(!Has(dll + ".old") && !Has(exe + ".old") && Slurp(dll) == "new dll");
+        UpdateTidy(); CHECK(!Has(dll + ".old") && !Has(exe + ".old") && Slurp(dll) == kNew);
     } else if (mode == "required") {
         // a real library that is loaded, as ZenClient.dll is while the game runs
         reset();
@@ -116,7 +117,7 @@ int main(int argc, char** argv) {
         UpdateStart();
         UpInfo u = Wait();                                   // installs without any button
         CHECK(u.state == UpState::Ready && u.required && u.found);
-        CHECK(Slurp(dll) == "new dll" && Slurp(exe) == "new exe!" && Has(dll + ".old"));
+        CHECK(Slurp(dll) == kNew && Slurp(exe) == "new exe!" && Has(dll + ".old"));
         UpdateTidy(); CHECK(Has(dll + ".old"));              // still loaded
         FreeLibrary(mod); UpdateTidy(); CHECK(!Has(dll + ".old"));
     } else if (mode == "commit") {
@@ -125,10 +126,24 @@ int main(int argc, char** argv) {
         g_ref = "0123456789abcdef0123456789abcdef01234567"; Publish("9.0", "9.0", good);
         g_server[kRaw + ZEN_BRANCH "/ZenClient/ZenClient.dll"] = "cached dll";
         g_server["https://api.github.com/repos/" ZEN_REPO "/commits/" ZEN_BRANCH] = g_ref;
-        UpdateStart(); UpInfo u = Wait(); CHECK(u.state == UpState::Ready && Slurp(dll) == "new dll");
+        UpdateStart(); UpInfo u = Wait(); CHECK(u.state == UpState::Ready && Slurp(dll) == kNew);
+    } else if (mode == "stale") {
+        // update.json was raised to 9.0, the DLL was not rebuilt: must not be reported as installed, nor block the game
+        reset(); g_code = 200;
+        Publish("9.0", "9.0", {{"ZenClient/ZenClient.dll", "old dll"}, {"ZenClient.exe", "old exe"}});
+        UpdateStart(); UpInfo u = Wait(); CHECK(u.state == UpState::Failed && u.found && !u.required);
+        Publish("9.0", "9.0", {{"ZenClient/ZenClient.dll", "ZenClient 8.0 starting"}, {"ZenClient.exe", "new exe!"}});
+        UpdateCheck(); u = Wait(); CHECK(u.state == UpState::Failed && !u.required);
+        CHECK(Slurp(dll) == "old dll" && Slurp(exe) == "old exe" && !Has(g_baseDir + "update\\installed.txt"));
+        Publish("9.0", "9.0", good); UpdateCheck(); CHECK(Wait().state == UpState::Ready); CHECK(Slurp(dll) == kNew);
+    } else if (mode == "moved") {
+        // the client folder has another name and there is no launcher above it
+        WriteFileUtf8(dll, "old dll"); g_code = 200; Publish("9.0", "9.0", good);
+        UpdateStart(); CHECK(Wait().state == UpState::Ready);
+        CHECK(Slurp(dll) == kNew); CHECK(!Has(exe) && !Has(game + "ZenClient"));
     } else if (mode == "skipped") {
         // 1.3 was required, 9.0 is optional: older clients still must update
-        reset(); g_code = 200; Publish("9.0", "1.3", good);
+        reset(); g_code = 200; Publish("9.0", "8.0", good);
         UpdateStart(); UpInfo u = Wait(); CHECK(u.state == UpState::Ready && u.required);
     } else if (mode == "loop") {
         // the update was installed but contains an old client: no endless forced update
