@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <functional>
 
 using U::V3;
 
@@ -275,9 +276,10 @@ void RestoreUnlocks() {
 }
 
 // ---------------------------------------------------------------- cursor
+namespace pz { bool shown = false; }   // the pause menu is drawn by the custom UI
 void UpdateCursor() {
     bool open = g_menuOpen.load();
-    bool needOverride = open || g_disclaimerOpen || (g_cfg.customUi && g_inMenu);
+    bool needOverride = open || g_disclaimerOpen || (g_cfg.customUi && g_inMenu) || pz::shown;
     if (needOverride && o_SetLockState) {
         o_SetLockState(0);
         o_SetVisible(true);
@@ -778,6 +780,19 @@ void HideCanvases() {
     }
 }
 
+// Kind and current value of a game control. False: not a control the custom UI can show.
+bool ReadElem(Il2CppObject* s, UiElem& e) {
+    void* k = *reinterpret_cast<void**>(s);
+    if (il2::IsSubclass(k, U::C.Toggle)) { e.kind = UiKind::Toggle; e.on = U::ToggleIsOn(s); }
+    else if (il2::IsSubclass(k, U::C.Slider)) {
+        e.kind = UiKind::Slider; e.value = U::SliderValue(s); e.vmin = U::SliderMin(s); e.vmax = U::SliderMax(s); e.whole = U::SliderWhole(s);
+    } else if (il2::IsSubclass(k, U::C.TMPDropdown) || il2::IsSubclass(k, U::C.UIDropdown)) {
+        e.kind = UiKind::Dropdown; e.value = (float)U::DropdownValue(s); e.count = U::DropdownCount(s);
+    } else if (il2::IsSubclass(k, U::C.Button)) e.kind = UiKind::Button;
+    else return false;
+    return true;
+}
+
 void CollectUi() {
     std::vector<UiElem> elems;
     FreeHandles(g_uiHandlesOld);
@@ -787,15 +802,8 @@ void CollectUi() {
         Il2CppObject* s = (Il2CppObject*)a->items[i];
         Il2CppObject* go = U::GameObjectOf(s);
         if (!U::ActiveInHierarchy(go) || !U::Enabled(s) || !U::Interactable(s)) continue;
-        void* k = *reinterpret_cast<void**>(s);
         UiElem e{};
-        if (il2::IsSubclass(k, U::C.Toggle)) { e.kind = UiKind::Toggle; e.on = U::ToggleIsOn(s); }
-        else if (il2::IsSubclass(k, U::C.Slider)) {
-            e.kind = UiKind::Slider; e.value = U::SliderValue(s); e.vmin = U::SliderMin(s); e.vmax = U::SliderMax(s); e.whole = U::SliderWhole(s);
-        } else if (il2::IsSubclass(k, U::C.TMPDropdown) || il2::IsSubclass(k, U::C.UIDropdown)) {
-            e.kind = UiKind::Dropdown; e.value = (float)U::DropdownValue(s); e.count = U::DropdownCount(s);
-        } else if (il2::IsSubclass(k, U::C.Button)) e.kind = UiKind::Button;
-        else continue;
+        if (!ReadElem(s, e)) continue;
         Il2CppObject* tr = U::TransformOf(s);  // Component.transform (go is a GameObject, not a Component)
         e.label = CleanLabel(U::LabelFor(s));
         std::string goName = Prettify(U::Name(go));
@@ -849,7 +857,7 @@ void UpdateCustomUi(float dt) {
     bool want = g_cfg.customUi && g_inMenu;
     if (!want) {
         if (!g_hiddenCanvases.empty()) RestoreCanvases();
-        if (!g_uiHandles.empty() || !g_uiHandlesOld.empty()) {
+        if (!pz::shown && (!g_uiHandles.empty() || !g_uiHandlesOld.empty())) {
             FreeHandles(g_uiHandles); FreeHandles(g_uiHandlesOld);
             std::lock_guard<std::mutex> lk(g_snap.mtx);
             g_snap.ui.clear();
@@ -864,6 +872,190 @@ void UpdateCustomUi(float dt) {
     HideCanvases();
     CollectUi();
 }
+
+// ---------------------------------------------------------------- pause (ESC) menu
+// The game's class Paused owns four screens, each a separate root canvas: the menu, "Rebind Keys" and the two
+// "are you sure" windows. Only controls of the open screen are collected: the same scene is full of other
+// buttons (beds, car, door hints...). Everything runs right after Paused.Update, so a press made here is never
+// seen together with the Escape of the same frame.
+namespace pz {
+enum Screen { SC_Menu = 0, SC_Keys, SC_Restart, SC_Quit, SC_Count };
+const char* const kRootField[SC_Count] = {"pauseMenu", "KeyBindMenu", "ResMenu", "EscMenu"};
+const char* const kInfoField[] = {"Data_Diff", "Data_Granny", "Data_Grandpa", "Data_Extras", "Data_ExtraTraps", "Data_Preset", "Data_S", "Data_G"};
+int offRoot[SC_Count] = {-1, -1, -1, -1}, offInfo = -1, offInfoText[std::size(kInfoField)], offWaiting = -1;
+const MethodInfo *m_Pause = nullptr, *m_Resume = nullptr, *m_Restart = nullptr, *m_ToMenu = nullptr;
+uint32_t selfH = 0, canvasH[SC_Count] = {};
+bool hidden[SC_Count] = {};
+bool keyWait = false;          // KeyBindManage waits for a key
+bool leaving = false;          // the scene is being reloaded or left
+int lastFrame = -1000, screen = -1;
+float timer = 0.f;
+std::vector<std::function<void()>> after;   // presses: executed after Paused.Update
+
+// How the known controls are shown. An unknown one (a newer game version) keeps its own text and goes last.
+struct Known { int screen; const char* go; const char* label; bool primary, back; };
+const Known kKnown[] = {
+    {SC_Menu, "ResumeB", "Продолжить", true, false}, {SC_Menu, "RestartB", "Начать забег заново", false, false}, {SC_Menu, "Volume", "Громкость", false, false},
+    {SC_Menu, "Sensitivity", "Чувствительность мыши", false, false}, {SC_Menu, "MusicT", "Музыка", false, false}, {SC_Menu, "RebindB", "Клавиши игры", false, false},
+    {SC_Menu, "QuitB", "Выйти в главное меню", false, false},
+    {SC_Keys, "KeyCodeModified", nullptr, false, false}, {SC_Keys, "ArrowNext", "Следующее действие", false, false},
+    {SC_Keys, "ArrowBack", "Предыдущее действие", false, false}, {SC_Keys, "BackB", "Назад", false, true},
+    {SC_Restart, "QuitB", "Да, начать заново", true, false}, {SC_Restart, "ResumeB", "Нет, вернуться", false, true},
+    {SC_Quit, "QuitB", "Да, выйти", true, false}, {SC_Quit, "ResumeB", "Нет, вернуться", false, true}};
+const std::pair<const char*, const char*> kKeyRows[] = {{"PrimaryInteraction_B", "Основное действие"}, {"SecondaryInteraction_B", "Второе действие"},
+    {"Drop_B", "Выбросить предмет"}, {"Crouch_B", "Присесть / встать"}, {"Shoot_B", "Стрельба"}};
+
+bool Ready() { return offRoot[SC_Menu] >= 0; }
+Il2CppObject* Ref(Il2CppObject* self, int off) {
+    Il2CppObject* o = off >= 0 ? il2::At<Il2CppObject*>(self, off) : nullptr;
+    return il2::Alive(o) ? o : nullptr;
+}
+int OpenScreen(Il2CppObject* self) {
+    for (int i = SC_Count - 1; i >= 0; --i) if (U::ActiveInHierarchy(Ref(self, offRoot[i]))) return i;
+    return -1;
+}
+
+void Close() {
+    if (shown) {
+        shown = false;
+        FreeHandles(g_uiHandles); FreeHandles(g_uiHandlesOld);
+        std::lock_guard<std::mutex> lk(g_snap.mtx);
+        g_snap.inPause = false;
+        g_snap.ui.clear();
+        g_snap.uiTexts.clear();
+    }
+}
+
+void Attach(Il2CppObject* self) {
+    il2::GcFree(selfH);
+    selfH = il2::GcNew(self);
+    leaving = false;
+    int found = 0;
+    for (int i = 0; i < SC_Count; ++i) {
+        il2::GcFree(canvasH[i]);
+        canvasH[i] = 0; hidden[i] = false;
+        Il2CppArray* a = U::ComponentsIn(Ref(self, offRoot[i]), U::C.Canvas, false, true);
+        if (il2::ArrayLen(a) > 0) { canvasH[i] = il2::GcNew((Il2CppObject*)a->items[0]); ++found; }
+    }
+    LOG("pause menu: attached, canvases %d/%d", found, (int)SC_Count);
+}
+
+// The original canvases stay switched off while the custom pause menu is on, so they never flash for a frame.
+void ShowOriginal(bool show) {
+    for (int i = 0; i < SC_Count; ++i) {
+        Il2CppObject* c = il2::GcGet(canvasH[i]);
+        if (!il2::Alive(c)) continue;
+        if (!show && U::Enabled(c)) { U::SetEnabled(c, false); hidden[i] = true; }
+        else if (show && hidden[i]) { U::SetEnabled(c, true); hidden[i] = false; }
+    }
+}
+
+// "Difficulty : Impossible" -> "Сложность<tab>Impossible"
+std::string InfoLine(const std::string& raw) {
+    std::string t = CleanLabel(raw);
+    size_t p = t.find(':');
+    if (p == std::string::npos) return t;
+    std::string k = CleanLabel(t.substr(0, p)), v = CleanLabel(t.substr(p + 1));
+    static const std::pair<const char*, const char*> names[] = {{"Difficulty", "Сложность"}, {"Granny", "Гренни"}, {"Grandpa", "Дед"}, {"Extras", "Дополнения"},
+        {"Extra Traps", "Доп. ловушки"}, {"Preset", "Расстановка"}, {"Slendrina", "Слендрина"}, {"Glithes", "Глитчи"}, {"Glitches", "Глитчи"}};
+    for (auto& n : names) if (k == n.first) { k = n.second; break; }
+    for (auto& n : {std::pair<const char*, const char*>{"On", "вкл"}, {"Off", "выкл"}})
+        if (v == n.first || v.rfind(std::string(n.first) + " ", 0) == 0) { v = n.second + v.substr(strlen(n.first)); break; }
+    return k + "\t" + v;
+}
+
+void Collect(Il2CppObject* self, int sc) {
+    static const char* groups[SC_Count] = {"Пауза", "Пауза: клавиши", "Пауза: перезапуск", "Пауза: выход"};
+    std::vector<std::pair<int, UiElem>> found;
+    FreeHandles(g_uiHandlesOld);
+    g_uiHandlesOld.swap(g_uiHandles);
+    Il2CppArray* a = U::ComponentsIn(Ref(self, offRoot[sc]), U::C.Selectable, true, false);
+    for (int i = 0; i < il2::ArrayLen(a); ++i) {
+        Il2CppObject* s = (Il2CppObject*)a->items[i];
+        UiElem e{};
+        if (!U::Enabled(s) || !ReadElem(s, e)) continue;
+        std::string go = U::Name(U::GameObjectOf(s));
+        int order = 100 + i;
+        for (int k = 0; k < (int)std::size(kKnown); ++k) {
+            if (kKnown[k].screen != sc || go != kKnown[k].go) continue;
+            order = k;
+            if (kKnown[k].label) e.label = kKnown[k].label;
+            e.primary = kKnown[k].primary; e.back = kKnown[k].back;
+        }
+        if (sc == SC_Keys && go == "KeyCodeModified") {
+            std::string row = U::Name(U::GameObjectOf(U::Parent(U::TransformOf(s))));
+            for (auto& r : kKeyRows) if (row == r.first) e.label = r.second;
+            if (e.label.empty()) e.label = Prettify(row);
+            e.note = CleanLabel(U::LabelFor(s));
+            if (keyWait && e.note.rfind("Press", 0) == 0) e.note = "…";
+        }
+        if (e.label.empty()) { e.label = CleanLabel(U::LabelFor(s)); if (e.label.empty()) e.label = Prettify(go); }
+        e.enabled = U::Interactable(s);
+        e.group = groups[sc];
+        e.id = reinterpret_cast<uintptr_t>(s);
+        e.handle = il2::GcNew(s);
+        g_uiHandles.push_back(e.handle);
+        found.push_back({order, std::move(e)});
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    std::vector<UiElem> elems;
+    for (auto& f : found) elems.push_back(std::move(f.second));
+    std::vector<std::string> texts;
+    if (sc == SC_Restart) texts.push_back("Начать забег заново? Текущий прогресс пропадёт.");
+    else if (sc == SC_Quit) texts.push_back("Выйти в главное меню? Весь прогресс забега пропадёт.");
+    else if (sc == SC_Keys) texts.push_back(keyWait ? "Нажмите новую клавишу, затем Enter, чтобы сохранить." : "Клавиши самой игры. Нажмите на действие, чтобы назначить другую клавишу.");
+    else if (U::ActiveInHierarchy(Ref(self, offInfo)))
+        for (int off : offInfoText) {
+            Il2CppObject* t = Ref(self, off);
+            if (t && U::ActiveInHierarchy(U::GameObjectOf(t))) texts.push_back(InfoLine(U::TextOf(t)));
+        }
+    std::lock_guard<std::mutex> lk(g_snap.mtx);
+    g_snap.ui.swap(elems);
+    g_snap.uiTexts.swap(texts);
+    g_snap.uiLoading = false;
+    g_snap.inPause = true;
+}
+
+void Do(int act) {
+    Il2CppObject* self = il2::GcGet(selfH);
+    if (!il2::Alive(self) || leaving) return;
+    int sc = OpenScreen(self);
+    const MethodInfo* m = act == BA_Restart ? m_Restart : act == BA_ToMenu ? m_ToMenu : sc < 0 ? m_Pause : sc == SC_Menu ? m_Resume : nullptr;
+    if (!m) return;                      // inside "Rebind Keys" or a question: Escape does nothing there either
+    bool ok = false;
+    il2::Invoke(m, self, nullptr, &ok);
+    LOG("key bind: %s ok=%d", m->name, ok);
+    if (ok && act != BA_Pause) leaving = true;
+}
+
+// Called after every Paused.Update.
+void Tick(Il2CppObject* self, float dt) {
+    if (!Ready()) return;
+    lastFrame = U::FrameCount();
+    if (il2::GcGet(selfH) != self) Attach(self);
+    std::vector<std::function<void()>> todo;
+    todo.swap(after);
+    for (auto& f : todo) f();
+    int sc = OpenScreen(self);
+    bool on = g_cfg.customUi && g_cfg.cuiPause && g_overlayReady;
+    ShowOriginal(!on);
+    g_gameKeyWait = sc == SC_Keys && keyWait;
+    if (!on || sc < 0 || leaving) { screen = -1; Close(); return; }
+    timer -= dt;
+    if (shown && sc == screen && todo.empty() && timer > 0.f) return;
+    if (!shown) LOG("pause menu: custom UI");
+    timer = 0.1f; screen = sc; shown = true;
+    Collect(self, sc);
+}
+
+// The level is gone (main menu, loading): nothing may be left over for the next one.
+void Watch(int frame) {
+    if (frame - lastFrame <= 10) return;
+    after.clear();
+    g_gameKeyWait = false;
+    Close();
+}
+} // namespace pz
 
 // ---------------------------------------------------------------- dev commands
 void DevLog(const char* what) { LOG("dev: %s", what); }
@@ -1059,6 +1251,7 @@ void MainTick() {
     float dt = std::min(U::DeltaTime(), 0.25f);
 
     RunMainQueue();
+    pz::Watch(frame);
 
     g_sceneTimer -= dt;
     if (g_sceneTimer <= 0) { g_sceneTimer = 0.5f; TrackScene(); }
@@ -1238,8 +1431,43 @@ void hk_MobileFPSUpdate(Il2CppObject* self, const MethodInfo* mi) {
     MovementPost(self, tr, p0);
 }
 void hk_PickRayUpdate(Il2CppObject* self, const MethodInfo* mi) { if (!g_menuOpen) o_PickRayUpdate(self, mi); }
-void hk_PausedUpdate(Il2CppObject* self, const MethodInfo* mi) { if (!g_menuOpen) o_PausedUpdate(self, mi); }
-void hk_KeyBindUpdate(Il2CppObject* self, const MethodInfo* mi) { if (!g_menuOpen) o_KeyBindUpdate(self, mi); }
+void hk_PausedUpdate(Il2CppObject* self, const MethodInfo* mi) {
+    if (!g_menuOpen && !(pz::shown && g_uiModal)) o_PausedUpdate(self, mi);
+    pz::Tick(self, std::min(U::DeltaTime(), 0.25f));
+}
+void hk_KeyBindUpdate(Il2CppObject* self, const MethodInfo* mi) {
+    if (!g_menuOpen) o_KeyBindUpdate(self, mi);
+    pz::keyWait = pz::offWaiting >= 0 && il2::At<bool>(self, pz::offWaiting);
+}
+
+void PressNow(const UiElem& c, int dir, float value) {
+    // an element of a screen that is already closed: its handle may belong to something else now
+    auto known = [&](const std::vector<uint32_t>& v) { return std::find(v.begin(), v.end(), c.handle) != v.end(); };
+    if (!known(g_uiHandles) && !known(g_uiHandlesOld)) return;
+    Il2CppObject* s = il2::GcGet(c.handle);
+    if (!il2::Alive(s)) return;
+    if (c.external && c.kind == UiKind::Button) {
+        // show this screen in the game's original UI; the custom UI comes back when it is closed
+        g_cuiRootIds = SnapshotIds();
+        g_cuiSuspended = true;
+        g_cuiSeenOther = false;
+        g_cuiSuspendTime = 0.f;
+        RestoreCanvases();
+        { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.uiSuspended = true; }
+        LOG("custom ui suspended for '%s'", c.label.c_str());
+    }
+    switch (c.kind) {
+    case UiKind::Button: U::ButtonClick(s); break;
+    case UiKind::Toggle: U::ToggleSet(s, !U::ToggleIsOn(s)); break;
+    case UiKind::Slider: U::SliderSet(s, value); break;
+    case UiKind::Dropdown: {
+        int n = U::DropdownCount(s);
+        if (n > 0) U::DropdownSet(s, ((U::DropdownValue(s) + (dir == 0 ? 1 : dir)) % n + n) % n);
+        break;
+    }
+    }
+    g_uiTimer = 0;  // refresh immediately
+}
 
 } // namespace
 
@@ -1283,29 +1511,16 @@ void ActionUiPress(const UiElem& e, int dir, float value) {
     UiElem c = e;
     if (c.kind != UiKind::Slider) LOG("ui press: kind=%d '%s'", (int)c.kind, c.label.c_str());
     PostMain([c, dir, value] {
-        Il2CppObject* s = il2::GcGet(c.handle);
-        if (!il2::Alive(s)) return;
-        if (c.external && c.kind == UiKind::Button) {
-            // show this screen in the game's original UI; the custom UI comes back when it is closed
-            g_cuiRootIds = SnapshotIds();
-            g_cuiSuspended = true;
-            g_cuiSeenOther = false;
-            g_cuiSuspendTime = 0.f;
-            RestoreCanvases();
-            { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.uiSuspended = true; }
-            LOG("custom ui suspended for '%s'", c.label.c_str());
-        }
-        switch (c.kind) {
-        case UiKind::Button: U::ButtonClick(s); break;
-        case UiKind::Toggle: U::ToggleSet(s, !U::ToggleIsOn(s)); break;
-        case UiKind::Slider: U::SliderSet(s, value); break;
-        case UiKind::Dropdown: {
-            int n = U::DropdownCount(s);
-            if (n > 0) U::DropdownSet(s, ((U::DropdownValue(s) + (dir == 0 ? 1 : dir)) % n + n) % n);
-            break;
-        }
-        }
-        g_uiTimer = 0;  // refresh immediately
+        if (pz::shown) pz::after.push_back([c, dir, value] { PressNow(c, dir, value); });
+        else PressNow(c, dir, value);
+    });
+}
+
+void ActionGame(int act) {
+    PostMain([act] {
+        if (pz::leaving && pz::selfH && il2::Alive(il2::GcGet(pz::selfH))) return;      // already on its way
+        if (!g_inGame || !pz::Ready() || U::FrameCount() - pz::lastFrame > 10) { Toast("Эта клавиша работает только во время забега", TK_Warning, TC_Game); return; }
+        pz::after.push_back([act] { pz::Do(act); });
     });
 }
 
@@ -1405,8 +1620,21 @@ bool FeaturesInit() {
     LOG("quick start: day=%d extra=%d black=%d audio=%d sd=%d/%d/%d tl=%d hooks=%d/%d", off_curDay, off_extraDay, off_blackScreen, off_audioHold,
         off_sdState, off_sdCurrent, off_sdThis, off_tlCurrent, o_StartDaysMoveNext != nullptr, o_TimerloadingMoveNext != nullptr);
     Hook(il2::Fn(il2::Class(GAME, "", "PickRay"), "Update", 0), reinterpret_cast<void*>(&hk_PickRayUpdate), &o_PickRayUpdate);
-    Hook(il2::Fn(il2::Class(GAME, "", "Paused"), "Update", 0), reinterpret_cast<void*>(&hk_PausedUpdate), &o_PausedUpdate);
-    Hook(il2::Fn(il2::Class(GAME, "", "KeyBindManage"), "Update", 0), reinterpret_cast<void*>(&hk_KeyBindUpdate), &o_KeyBindUpdate);
+    {
+        void *paused = il2::Class(GAME, "", "Paused"), *keys = il2::Class(GAME, "", "KeyBindManage");
+        for (int i = 0; i < pz::SC_Count; ++i) pz::offRoot[i] = il2::FieldOffset(paused, pz::kRootField[i]);
+        for (size_t i = 0; i < std::size(pz::kInfoField); ++i) pz::offInfoText[i] = il2::FieldOffset(paused, pz::kInfoField[i]);
+        pz::offInfo = il2::FieldOffset(paused, "MenuData");
+        pz::offWaiting = il2::FieldOffset(keys, "WaitingForKey");
+        pz::m_Pause = il2::Method(paused, "PauseGame", 0);
+        pz::m_Resume = il2::Method(paused, "ResumeGame", 0);
+        pz::m_Restart = il2::Method(paused, "RestartP", 0);
+        pz::m_ToMenu = il2::Method(paused, "GoToMainMenu", 0);
+        bool h1 = Hook(il2::Fn(paused, "Update", 0), reinterpret_cast<void*>(&hk_PausedUpdate), &o_PausedUpdate);
+        bool h2 = Hook(il2::Fn(keys, "Update", 0), reinterpret_cast<void*>(&hk_KeyBindUpdate), &o_KeyBindUpdate);
+        LOG("pause menu: screens=%d/%d/%d/%d info=%d wait=%d methods=%d%d%d%d hooks=%d/%d", pz::offRoot[0], pz::offRoot[1], pz::offRoot[2], pz::offRoot[3],
+            pz::offInfo, pz::offWaiting, !!pz::m_Pause, !!pz::m_Resume, !!pz::m_Restart, !!pz::m_ToMenu, h1, h2);
+    }
     LOG("features init done (drivers ok=%d)", any ? 1 : 0);
     return any;
 }

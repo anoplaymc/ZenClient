@@ -38,7 +38,14 @@ const char* NpcTypeName(int i) { static const char* n[] = {"Гренни", "Де
 #endif
 static int g_presses = 0;
 void ActionGiveCoins(double, bool) {}
+#ifndef ZEN_BASE
+static std::string g_pressed;
+static int g_gameAct = -1, g_gameActs = 0;
+void ActionGame(int act) { g_gameAct = act; ++g_gameActs; }
+void ActionUiPress(const UiElem& e, int, float) { ++g_presses; g_pressed = e.label; }
+#else
 void ActionUiPress(const UiElem&, int, float) { ++g_presses; }
+#endif
 
 // ---- harness
 struct Image { int w = 0, h = 0; std::vector<uint32_t> px; };
@@ -115,6 +122,9 @@ static Image Crop(const Image& s, int x, int y, int w, int h) {
 static void FakeMenu(bool settings = false) {
     std::lock_guard<std::mutex> lk(g_snap.mtx);
     g_snap.inMainMenu = true; g_snap.inGame = false; g_snap.coins = 1234; g_snap.ui.clear();
+#ifndef ZEN_BASE
+    g_snap.inPause = false; g_snap.uiTexts.clear();
+#endif
     auto add = [&](UiKind k, const char* label, const char* group, float y, bool on = false, float val = 0) {
         UiElem e; e.kind = k; e.handle = (uint32_t)(g_snap.ui.size() + 1); e.id = (settings ? 5000 : 1000) + g_snap.ui.size(); e.label = label; e.group = group; e.sx = 300; e.sy = y; e.on = on; e.value = val;
         if (k == UiKind::Dropdown) e.count = 4;
@@ -132,6 +142,10 @@ static void FakeMenu(bool settings = false) {
 }
 static void FakeGame() {
     std::lock_guard<std::mutex> lk(g_snap.mtx);
+    
+#ifndef ZEN_BASE
+    g_snap.inPause = false; g_snap.uiTexts.clear();
+#endif
     g_snap.inMainMenu = false; g_snap.inGame = true; g_snap.ui.clear(); g_snap.coins = 1234; g_snap.day = 2; g_snap.dayMax = 5; g_snap.screenW = 1920; g_snap.screenH = 1080;
     g_snap.esp.clear();
     auto box = [&](float x, float y, float w, float h, bool npc, const char* n, float d, int type) {
@@ -149,6 +163,30 @@ static void FakeGame() {
     g_snap.nearName = "Гренни"; g_snap.nearDist = 6; g_snap.itemCount = 5; g_snap.pos[0] = 1.5f; g_snap.pos[1] = 2; g_snap.pos[2] = -7.25f;
 #endif
 }
+#ifndef ZEN_BASE
+// 0 the pause menu, 1 "Rebind Keys", 2 restart?, 3 the pause menu with the run information, 4 waiting for a key
+static void FakePause(int screen) {
+    FakeGame();
+    std::lock_guard<std::mutex> lk(g_snap.mtx);
+    g_snap.inPause = true;
+    auto add = [&](UiKind k, const char* label, float val = 0) -> UiElem& {
+        UiElem e; e.kind = k; e.handle = (uint32_t)(g_snap.ui.size() + 1); e.id = 20000 + (screen == 3 ? 0 : screen == 4 ? 1 : screen) * 100 + g_snap.ui.size(); e.label = label; e.group = "Пауза"; e.value = val; e.on = val > 0;
+        g_snap.ui.push_back(e); return g_snap.ui.back();
+    };
+    if (screen == 0 || screen == 3) {
+        add(UiKind::Button, "Продолжить").primary = true; add(UiKind::Button, "Начать забег заново"); add(UiKind::Slider, "Громкость", 0.7f); add(UiKind::Slider, "Чувствительность мыши", 0.4f);
+        add(UiKind::Toggle, "Музыка", 1); add(UiKind::Button, "Клавиши игры"); add(UiKind::Button, "Выйти в главное меню");
+        if (screen == 3) g_snap.uiTexts = {"Сложность\tImpossible", "Гренни\tвкл", "Дед\tвкл", "Дополнения\tвыкл", "Доп. ловушки\tвкл", "Расстановка\t3"};
+    } else if (screen == 1 || screen == 4) {
+        UiElem& k = add(UiKind::Button, "Основное действие"); k.note = screen == 4 ? "…" : "Mouse0"; k.enabled = screen == 1;
+        add(UiKind::Button, "Следующее действие").enabled = screen == 1; UiElem& b = add(UiKind::Button, "Назад"); b.back = true; b.enabled = screen == 1;
+        g_snap.uiTexts = {screen == 4 ? "Нажмите новую клавишу, затем Enter, чтобы сохранить." : "Клавиши самой игры. Нажмите на действие, чтобы назначить другую клавишу."};
+    } else {
+        add(UiKind::Button, "Да, начать заново").primary = true; add(UiKind::Button, "Нет, вернуться").back = true;
+        g_snap.uiTexts = {"Начать забег заново? Текущий прогресс пропадёт."};
+    }
+}
+#endif
 static void Fresh() { g_cfg = Config(); g_cuiRules.clear(); g_cuiPages.clear(); g_toasts.clear(); }
 
 // Frames without the ZenClient window: these must look the same as in the previous version.
@@ -272,6 +310,52 @@ static void Clicks() {
     UiSetMenuOpen(true); Tab(6); Btn("reset"); CHECK(g_cfg.cleanScreen); Btn("reset"); CHECK(!g_cfg.cleanScreen && !g_cfg.radarOn);
     // ---- closing the game right after a change
     g_cfg.wmScale = 1.33f; ConfigMarkDirty(); ConfigFlush(); g_cfg.wmScale = 1.f; ConfigLoad(); CHECK(std::fabs(g_cfg.wmScale - 1.33f) < 0.001f);
+    // ---- key binds
+    Fresh(); FakeGame(); UiSetMenuOpen(true); Tab(kTabKeys); g_toastLog.clear();
+    CHECK(!UiCapturingKey() && !UiKeyUsed(VK_F6));
+    Btn("bk0"); CHECK(UiCapturingKey());
+    UiKeyDown(VK_RSHIFT); CHECK(UiCapturingKey() && g_cfg.binds[BA_Restart] == 0);          // the menu key is refused
+    UiKeyDown(VK_F6); Frame(2); CHECK(!UiCapturingKey() && g_cfg.binds[BA_Restart] == VK_F6 && UiKeyUsed(VK_F6));
+    Btn("bk0"); UiCancelKey(); Frame(1); CHECK(!UiCapturingKey() && g_cfg.binds[BA_Restart] == VK_F6);
+    Btn("bk0"); Btn("bk0"); CHECK(!UiCapturingKey());
+    Btn("bk3"); UiKeyDown(VK_F6); Frame(2); CHECK(g_cfg.binds[BA_God] == VK_F6 && g_cfg.binds[BA_Restart] == 0 && Shown("Раньше: Restart Run"));
+    Btn("bk0"); UiKeyDown(VK_F7); Frame(2); Btn("bk6"); UiKeyDown(VK_XBUTTON1); Frame(2); Btn("bk7"); UiKeyDown('N'); Frame(2); Btn("bk1"); UiKeyDown(VK_F8); Frame(2);
+    Btn("bk2"); g_cfg.tab = 0; Frame(2); CHECK(!UiCapturingKey()); Tab(kTabKeys); CHECK(!UiCapturingKey());
+    UiKeyDown(VK_F6); CHECK(!g_cfg.god);                                                     // nothing while the menu is open
+    ConfigFlush(); { int k = g_cfg.binds[BA_Fly]; g_cfg.binds[BA_Fly] = 0; ConfigLoad(); CHECK(k == VK_XBUTTON1 && g_cfg.binds[BA_Fly] == k && g_cfg.binds[BA_Noclip] == 'N'); }
+    before = Now(); CHECK(before.find("bind_") == std::string::npos);                        // not a part of configs
+    { std::string e2; CHECK(ConfigFromJson(before, nullptr, &e2)); CHECK(g_cfg.binds[BA_God] == VK_F6); ConfigResetAll(); CHECK(g_cfg.binds[BA_God] == VK_F6); }
+    UiSetMenuOpen(false); Frame(30);
+    UiKeyDown(VK_F6); CHECK(g_cfg.god && Shown("God Mode: включено")); UiKeyDown(VK_F6); CHECK(!g_cfg.god);
+    UiKeyDown(VK_XBUTTON1); CHECK(g_cfg.fly); UiKeyDown('N'); CHECK(g_cfg.noclip && !g_cfg.fly); UiKeyDown(VK_XBUTTON1); CHECK(g_cfg.fly && !g_cfg.noclip);
+    g_gameActs = 0; UiKeyDown(VK_F7); CHECK(g_gameActs == 1 && g_gameAct == BA_Restart); UiKeyDown(VK_F8); CHECK(g_gameActs == 2 && g_gameAct == BA_Pause);
+    g_cfg.bindConfirm = true; UiKeyDown(VK_F7); CHECK(g_gameActs == 2); UiKeyDown(VK_F7); CHECK(g_gameActs == 3); UiKeyDown(VK_F7); CHECK(g_gameActs == 3); Frame(200); UiKeyDown(VK_F7); CHECK(g_gameActs == 3); UiKeyDown(VK_F8); CHECK(g_gameActs == 4);
+    g_gameKeyWait = true; UiKeyDown(VK_F8); CHECK(g_gameActs == 4); g_gameKeyWait = false;     // the game is choosing its own key
+    g_disclaimerOpen = true; UiKeyDown(VK_F8); CHECK(g_gameActs == 4); g_disclaimerOpen = false;
+    UiSetMenuOpen(true); Tab(kTabKeys); Btn("bx6"); CHECK(g_cfg.binds[BA_Fly] == 0); Btn("bclr"); CHECK(g_cfg.binds[BA_God] != 0); Btn("bclr"); CHECK(std::all_of(std::begin(g_cfg.binds), std::end(g_cfg.binds), [](int k) { return k == 0; }));
+    UiSetMenuOpen(false); Frame(30);
+    // ---- pause menu
+    auto press = [](uintptr_t id, const char* part, const char* widget) { ImGuiWindow* w = Win(part); g_pressed.clear(); if (w) { void* ptr = reinterpret_cast<void*>(id); Press(In(ImHashData(&ptr, sizeof ptr, w->ID), widget)); } return g_pressed; };
+    auto esc = [] { g_pressed.clear(); g_escBackRequest = true; Frame(3); return g_pressed; };
+    Fresh(); g_cfg.customUi = true; FakeGame(); Frame(60); CHECK(!UiPauseActive() && !UiWantsInput());
+    FakePause(0); Frame(60); CHECK(UiPauseActive() && UiWantsInput() && !UiCustomActive() && g_pauseLook && g_page.size() == 7);
+    CHECK(Classify(g_page).more.empty() && Classify(g_page).pinned.size() == 1);
+    CHECK(press(20001, "##cuilist", "##btn") == "Начать забег заново");
+    CHECK(press(20000, "##customui", "##btn") == "Продолжить");
+    CHECK(esc().empty());                                                                    // the game continues by itself
+    FakePause(2); Frame(60); CHECK(g_pageHistory.size() == 1 && g_pageTexts.size() == 1 && Classify(g_page).pinned.empty());
+    CHECK(esc() == "Нет, вернуться"); Frame(30); CHECK(press(20200, "##cuilist", "##btn") == "Да, начать заново");
+    FakePause(0); Frame(60); CHECK(g_pageHistory.empty() && g_pageTexts.empty());
+    FakePause(1); Frame(60); CHECK(esc() == "Назад"); Frame(30); CHECK(press(20100, "##cuilist", "##btn") == "Основное действие");
+    FakePause(4); Frame(30); CHECK(press(20100, "##cuilist", "##btn").empty() && esc().empty());
+    FakePause(3); Frame(60); CHECK(g_pageTexts.size() == 6 && g_pageHistory.empty());
+    g_cfg.cuiSubMode = 1; FakePause(2); Frame(90); CHECK(g_subPop.open && g_subPop.texts.size() == 1); CHECK(press(20201, "##plist", "##btn") == "Нет, вернуться");
+    FakePause(0); Frame(60);
+    { std::string k = ElemKey(g_page[4]); g_cuiRules[k].place = CP_More; Frame(5); g_moreOpen = true; Frame(5); CHECK(g_uiModal); esc(); CHECK(!g_moreOpen && g_uiModal); Frame(20); CHECK(!g_uiModal); }
+    UiSetMenuOpen(true); Frame(5); CHECK(!UiPauseActive() && UiWantsInput()); UiSetMenuOpen(false);
+    g_escBackRequest = true; FakeGame(); Frame(90); CHECK(!UiPauseActive() && !UiWantsInput() && g_customAnim < 0.01f);
+    FakeMenu(true); Frame(60); CHECK(!g_pauseLook && UiCustomActive() && g_pageTexts.empty() && g_pageHistory.empty() && !g_escBackRequest);
+    Fresh(); FakeGame(); Frame(60);
     printf("click: %d checks, %d failed\n", g_checks, g_failed);
 }
 
@@ -284,7 +368,7 @@ static void Fuzz(unsigned seed) {
     int bad = 0;
     for (int step = 0; step < 2600; ++step) {
         if (step % 200 == 0) { ImVec2 s = sizes[rnd(6)]; g_w = s.x; g_h = s.y; UiOnResize(g_w, g_h); }
-        if (step % 60 == 0) { rnd(2) ? FakeMenu(rnd(2)) : FakeGame(); }
+        if (step % 60 == 0) { int k = rnd(3); if (k == 0) FakeMenu(rnd(2)); else if (k == 1) FakeGame(); else FakePause(rnd(5)); }
         if (step % 25 == 0) { UiSetMenuOpen(rnd(5) != 0); g_cfg.tab = rnd(kTabCount); g_cfg.cuiSubTab = rnd(9); if (rnd(3) == 0) g_cfg.customUi = true; }
         io.AddMousePosEvent((float)rnd((int)g_w), (float)rnd((int)g_h));
         if (rnd(4) == 0) io.AddMouseWheelEvent(0, (float)(rnd(7) - 3));
@@ -294,6 +378,8 @@ static void Fuzz(unsigned seed) {
         io.AddMouseButtonEvent(0, false); Frame(1);
         if (rnd(6) == 0) io.AddInputCharactersUTF8(rnd(2) ? "Ж%s{\"" : "../x");
         if (rnd(10) == 0) { io.AddKeyEvent(ImGuiKey_Enter, true); Frame(1); io.AddKeyEvent(ImGuiKey_Enter, false); }
+        if (rnd(3) == 0) UiKeyDown(3 + rnd(252));
+        if (rnd(8) == 0) g_escBackRequest = true;
         if (rnd(12) == 0) { io.AddKeyEvent(ImGuiKey_Escape, true); Frame(1); io.AddKeyEvent(ImGuiKey_Escape, false); }
         if (step % 20 == 0) {              // the settings must always survive saving and loading
             std::string a = Now(), err; ConfigData d;
@@ -320,6 +406,18 @@ static void Shots(const std::string& dir) {
     g_cfgSel = "Стелс"; tall("cf", 6, 1900); flush("tab_theme_configs");
     Fresh(); g_cfg.watermark = false; g_cfg.toastColOn = true; Toast("Тема применена", TK_Info, TC_Themes); Toast("Не удалось прочитать файл", TK_Error, TC_Configs); g_toasts.clear(); tall("n", 7, 1500); flush("tab_notify");
     for (int s = 0; s < 9; ++s) { Fresh(); g_cfg.watermark = false; g_cfg.cuiSubTab = s; g_cfg.cuiBg = 4; g_cfg.cuiPattern = 1; tall("i", 3, 1250); if (s % 3 == 2) flush("tab_interface_" + std::to_string(s / 3)); }
+    Fresh(); g_cfg.watermark = false; g_cfg.binds[BA_Restart] = VK_F6; g_cfg.binds[BA_God] = 'G'; g_cfg.binds[BA_Fly] = 'V'; g_cfg.binds[BA_Noclip] = VK_XBUTTON1; tall("k", kTabKeys, 1400);
+    g_bindCapture = BA_ToMenu; g_cfg.menuH = 720; g_h = 760; Frame(30); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); } flush("tab_keys");
+    g_w = 1920; g_h = 1080; UiOnResize(g_w, g_h); UiSetMenuOpen(false);
+    for (int i = 0; i < 9; ++i) {
+        Fresh(); g_cfg.customUi = true; g_cfg.hudOn = g_cfg.radarOn = true;
+        if (i >= 5) { ThemeApplyBuiltin(i - 5); CuiPreset(i - 4); }
+        if (i == 7 || i == 8) g_cfg.cuiSubMode = i - 6;
+        static const int sc[] = {0, 3, 1, 4, 2, 0, 3, 2, 1};
+        FakeMenu(); Frame(5); FakeGame(); Frame(90); FakePause(0); Frame(60); FakePause(sc[i]); Frame(200); Image im; Frame(1, &im); tabs.push_back(std::move(im));
+    }
+    SavePng(Grid(tabs, 3, 2), dir + "\\pause.png"); tabs.clear();
+    FakeGame(); Frame(90);
     // the usual window at several resolutions, a theme being previewed
     static const ImVec2 sz[] = {{1280, 720}, {1366, 768}, {800, 600}, {1920, 1080}};
     for (int i = 0; i < 4; ++i) {
@@ -366,8 +464,11 @@ static void Perf() {
     g_cfg.radarOn = g_cfg.hudOn = true; run("in game, everything");
 #endif
     Fresh(); FakeMenu(true); g_cfg.customUi = true; run("custom main menu");
+#ifndef ZEN_BASE
+    Fresh(); g_cfg.customUi = true; FakePause(3); run("custom pause menu"); Fresh(); FakeMenu(true); g_cfg.customUi = true;
+#endif
     UiSetMenuOpen(true);
-    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications"};
+    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications", "tab key binds"};
     for (int i = 0; i < kTabCount; ++i) { g_cfg.tab = i; run(n[i]); }
 }
 

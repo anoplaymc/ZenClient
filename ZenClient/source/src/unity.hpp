@@ -34,6 +34,8 @@ Il2CppObject* GetComponent(Il2CppObject* comp, void* klass);
 Il2CppObject* GetComponentInChildren(Il2CppObject* comp, void* klass);
 Il2CppArray* GetComponentsInChildren(Il2CppObject* comp, void* klass);
 
+Il2CppArray* ComponentsIn(Il2CppObject* go, void* klass, bool recursive, bool includeInactive);   // starts from a GameObject
+
 int Layer(Il2CppObject* go);
 bool ActiveInHierarchy(Il2CppObject* go);
 

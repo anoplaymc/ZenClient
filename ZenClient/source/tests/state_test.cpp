@@ -196,6 +196,26 @@ int main(int argc, char** argv) {
         CHECK(named > 200);
         g_cfg = keep; ConfigSave();
     }
+    // ---- key binds: kept over configs, themes and resets; keys that cannot be bound are dropped
+    {
+        const Config keep = g_cfg;
+        std::vector<std::string> names;
+        for (int k = 0; k < 256; ++k) if (KeyBindable(k)) names.push_back(KeyName(k));
+        std::sort(names.begin(), names.end());
+        CHECK(names.size() > 150 && std::unique(names.begin(), names.end()) == names.end());
+        for (int k : {0, VK_LBUTTON, VK_RBUTTON, VK_ESCAPE, VK_LWIN, VK_SHIFT, 255, 300, -1}) CHECK(!KeyBindable(k));
+        for (int i = 0; i < BA_Count; ++i) { CHECK(kBinds[i].key && kBinds[i].name && (kBinds[i].flag != nullptr) == (i >= BA_God)); CHECK(ConfigSetByName(kBinds[i].key, std::to_string(VK_F1 + i))); CHECK(g_cfg.binds[i] == VK_F1 + i); }
+        ConfigSave(); std::fill(std::begin(g_cfg.binds), std::end(g_cfg.binds), 0); ConfigLoad();
+        for (int i = 0; i < BA_Count; ++i) CHECK(g_cfg.binds[i] == VK_F1 + i);
+        std::string js = ConfigToJson("");
+        CHECK(js.find("bind_") == std::string::npos && ConfigFromJson(js, nullptr, &err) && g_cfg.binds[0] == VK_F1);
+        ThemeApplyBuiltin(1); CHECK(ThemeUndo() && g_cfg.binds[0] == VK_F1);
+        ConfigResetAll(); CHECK(g_cfg.binds[0] == VK_F1);
+        CHECK(WriteFileUtf8(g_baseDir + "config.ini", "settings_version=" + std::to_string(ZEN_SETTINGS) + "\nbind_restart=1\nbind_god=27\nbind_fly=9999\nbind_hud=117\ntab=8\n"));
+        g_cfg = Config(); ConfigLoad();
+        CHECK(g_cfg.binds[BA_Restart] == 0 && g_cfg.binds[BA_God] == 0 && KeyBindable(g_cfg.binds[BA_Fly]) == (g_cfg.binds[BA_Fly] != 0) && g_cfg.binds[BA_Hud] == VK_F6 && g_cfg.tab == 8);
+        g_cfg = keep; ConfigSave();
+    }
     // ---- item categories: names of the objects in the game's level
     {
         const std::pair<const char*, int> items[] = {{"Car Key", IT_Key}, {"MasterKey", IT_Key}, {"PadlockCode", IT_Key}, {"ElectricCoilKey", IT_Key}, {"Hammer", IT_Tool}, {"CuttingPliers", IT_Tool},

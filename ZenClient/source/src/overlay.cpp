@@ -69,13 +69,19 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     // The game is closing: settings changed a moment ago must not be lost.
     if (m == WM_CLOSE || m == WM_DESTROY || (m == WM_ENDSESSION && w)) { std::lock_guard<std::recursive_mutex> lk(g_imguiMtx); ConfigFlush(); }
     if (g_imguiReady) {
-        bool capture = UiWantsInput();
+        bool capture = UiWantsInput() && (g_menuOpen || g_disclaimerOpen || !g_gameKeyWait);   // a mouse button can be the game's new key
         {
             std::lock_guard<std::recursive_mutex> lk(g_imguiMtx);
             if (m != WM_MOUSEMOVE) ImGui_ImplWin32_WndProcHandler(h, m, w, l);  // mouse position is fed per frame (scaled)
         }
         // Escape closes the ZenClient menu instead of reaching the game (which would pause).
-        if (g_menuOpen && m == WM_KEYDOWN && w == VK_ESCAPE) { UiSetMenuOpen(false); return 0; }
+        if (g_menuOpen && m == WM_KEYDOWN && w == VK_ESCAPE) {
+            if (UiCapturingKey()) UiCancelKey(); else UiSetMenuOpen(false);
+            return 0;
+        }
+        // Custom pause menu: on its first screen the game itself continues on Escape; on the deeper ones the game
+        // ignores the key and the UI presses "back".
+        if (m == WM_KEYDOWN && w == VK_ESCAPE && !(l & (1 << 30)) && !g_gameKeyWait && !ImGui::GetIO().WantTextInput && UiPauseActive()) g_escBackRequest = true;
         // Escape under the custom main-menu UI: handled by the UI ("back" works on every screen, even those
         // where the game ignores Escape). Escapes the UI sends itself are let through to the game.
         if (m == WM_KEYDOWN && w == VK_ESCAPE && !g_menuOpen && !ImGui::GetIO().WantTextInput && UiCustomActive()) {
@@ -224,6 +230,19 @@ void FeedInput() {
     }
 }
 
+// Keys of the "Кейбинды" tab. Only bound keys are asked for; all of them while a new key is being chosen.
+void PollKeys(bool focused, int menuVk) {
+    static bool prev[256], wasCapture = false;
+    bool capture = UiCapturingKey(), first = capture && !wasCapture;
+    wasCapture = capture;
+    for (int vk = VK_MBUTTON; vk < 255; ++vk) {
+        if (!KeyBindable(vk) || !(capture || UiKeyUsed(vk))) continue;
+        bool down = (GetAsyncKeyState(vk) & 0x8000) != 0, pressed = down && !prev[vk];
+        prev[vk] = down;
+        if (pressed && !first && focused && (capture || vk != menuVk)) UiKeyDown(vk);
+    }
+}
+
 void Render(IDXGISwapChain* sc) {
     if (!g_overlayReady) return;
     if (!g_imguiReady) {
@@ -259,7 +278,7 @@ void Render(IDXGISwapChain* sc) {
     bool focused = pid == GetCurrentProcessId();
     bool rs = menuVk == VK_RSHIFT ? (g_rshiftMsg || (focused && (GetAsyncKeyState(VK_RSHIFT) & 0x8000)))
                                   : (focused && (GetAsyncKeyState(menuVk) & 0x8000));
-    if (rs && !g_prevRShift && g_ready && !g_disclaimerOpen) UiSetMenuOpen(!g_menuOpen);
+    if (rs && !g_prevRShift && g_ready && !g_disclaimerOpen && !UiCapturingKey() && (g_menuOpen || !g_gameKeyWait)) UiSetMenuOpen(!g_menuOpen);
     g_prevRShift = rs;
 
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
@@ -269,6 +288,7 @@ void Render(IDXGISwapChain* sc) {
 
     std::lock_guard<std::recursive_mutex> lk(g_imguiMtx);
     HandleDevRender();
+    PollKeys(focused, menuVk);
     UiPreFrame();
     ImGui_ImplDX11_NewFrame();
     // ImGui_ImplWin32_NewFrame() is intentionally not called: it injects unscaled cursor positions that

@@ -125,7 +125,7 @@ void TextWrapped(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* t, fl
 float WrappedHeight(ImFont* f, const char* t, float w) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, w, t).y; }
 
 // ------------------------------------------------------------------ icons (vector)
-enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS };
+enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS, IC_KEYS };
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
     float th = 1.6f * S;
     switch (ic) {
@@ -195,6 +195,11 @@ void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
         dl->PathLineTo(ImVec2(c.x - r * 0.55f, c.y + r * 0.3f));
         dl->PathStroke(col, ImDrawFlags_Closed, th);
         dl->AddLine(ImVec2(c.x - r * 0.2f, c.y + r * 0.85f), ImVec2(c.x + r * 0.2f, c.y + r * 0.85f), col, th);
+        break;
+    case IC_KEYS:
+        dl->AddRect(ImVec2(c.x - r, c.y - r * 0.65f), ImVec2(c.x + r, c.y + r * 0.65f), col, 2.5f * S, 0, th);
+        for (int i = -1; i <= 1; ++i) dl->AddCircleFilled(ImVec2(c.x + i * r * 0.5f, c.y - r * 0.18f), th * 0.7f, col, 8);
+        dl->AddLine(ImVec2(c.x - r * 0.45f, c.y + r * 0.28f), ImVec2(c.x + r * 0.45f, c.y + r * 0.28f), col, th);
         break;
     case IC_CROSS:
         dl->AddLine(ImVec2(c.x - r * 0.42f, c.y - r * 0.42f), ImVec2(c.x + r * 0.42f, c.y + r * 0.42f), col, th * 1.3f);
@@ -741,11 +746,12 @@ const TabDef kTabs[] = {
     {"Визуал", "Full Bright, хитбоксы NPC и предметов", IC_EYE},
     {"Игрок", "Бессмертие, движение, обзор, загрузка и мир", IC_USER},
     {"Ресурсы", "Монеты и открытие предметов", IC_COIN},
-    {"Интерфейс", "Новый вид главного меню", IC_LAYOUT},
+    {"Интерфейс", "Новый вид главного меню и ESC-меню", IC_LAYOUT},
     {"Тема", "Готовые и свои темы, цвета, окно меню", IC_PALETTE},
     {"Клиент", "Клавиша, водяной знак, панель и радар", IC_GEAR},
     {"Конфиги", "Сохранение, сравнение, импорт и экспорт", IC_FOLDER},
     {"Уведомления", "Вид, цвета, категории и история", IC_BELL},
+    {"Кейбинды", "Действия и функции на клавишах", IC_KEYS},
 };
 const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs);
 void ThemeSection();
@@ -1196,6 +1202,7 @@ void DrawMenu(ImVec2 disp) {
     case 5: TabClient(); break;
     case 6: TabConfigs(); break;
     case 7: TabNotify(); break;
+    case kTabKeys: TabKeys(); break;
     }
     ImGui::Dummy(ImVec2(0, 8 * S));
     ImGui::PopStyleVar();
@@ -1367,9 +1374,25 @@ void UiOnResize(float w, float h) {
     (void)w;
 }
 
+bool UiPauseActive() {
+    bool pause;
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); pause = g_snap.inPause; }
+    return pause && !g_open && !g_disclaimerOpen;
+}
+
+bool UiCapturingKey() { return g_bindCapture >= 0 && g_open && g_cfg.tab == kTabKeys; }
+void UiCancelKey() { g_bindCapture = -1; }
+bool UiKeyUsed(int vk) { return BindOwner(vk) >= 0; }
+void UiKeyDown(int vk) {
+    if (UiCapturingKey()) { AssignKey(vk); return; }
+    if (g_open || g_disclaimerOpen || g_gameKeyWait || ImGui::GetIO().WantTextInput) return;
+    int act = BindOwner(vk);
+    if (act >= 0) RunBind(act, vk);
+}
+
 bool UiWantsInput() {
     bool inMenu;
-    { std::lock_guard<std::mutex> lk(g_snap.mtx); inMenu = g_snap.inMainMenu && !g_snap.uiSuspended; }
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); inMenu = (g_snap.inMainMenu && !g_snap.uiSuspended) || g_snap.inPause; }
     return g_open || g_disclaimerOpen || (g_cfg.customUi && inMenu);
 }
 
@@ -1390,6 +1413,7 @@ void UiFrame(float dt) {
     g_time += dt;
     PruneAnims();
     ProcessFileDialog();
+    if (!UiCapturingKey()) g_bindCapture = -1;
     if (!g_open && ThemePreviewActive()) {   // the menu was closed without a decision
         ThemePreviewEnd(false);
         Toast("Просмотр темы закрыт, прежний вид возвращён", TK_Info, TC_Themes);

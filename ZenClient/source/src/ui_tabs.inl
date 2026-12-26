@@ -34,7 +34,7 @@ struct GameInfo {
 GameInfo ReadGameInfo() {
     GameInfo g;
     std::lock_guard<std::mutex> lk(g_snap.mtx);
-    g.inGame = g_snap.inGame; g.inMenu = g_snap.inMainMenu; g.coins = g_snap.coins; g.day = g_snap.day; g.dayMax = g_snap.dayMax;
+    g.inGame = g_snap.inGame && !g_snap.inPause; g.inMenu = g_snap.inMainMenu; g.coins = g_snap.coins; g.day = g_snap.day; g.dayMax = g_snap.dayMax;
     g.items = g_snap.itemCount; g.nearDist = g_snap.nearDist; g.nearName = g_snap.nearName;
     memcpy(g.pos, g_snap.pos, sizeof g.pos);
     return g;
@@ -128,7 +128,7 @@ void DrawRadar(ImDrawList* dl, ImVec2 disp) {
     static float anim = 0.f;
     bool inGame;
     static std::vector<RadarDot> dots;
-    { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame; dots = g_snap.radar; }
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame && !g_snap.inPause; dots = g_snap.radar; }
     anim = Approach(anim, c.radarOn && !c.cleanScreen && (inGame || g_open) ? 1.f : 0.f, 10.f);
     if (anim <= 0.002f) return;
     float e = EaseOut(anim), R = c.radarSize * S * 0.5f, y = TakeEdge(CornerEdge(c.radarPos), R * 2, disp.y);
@@ -739,7 +739,7 @@ void TabConfigs() {
     SectionLabel("СБРОС");
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
-        const char* t = "Все параметры ZenClient вернутся к стандартным (включая правила редактора меню). Сохранённые конфиги и темы не удаляются.";
+        const char* t = "Все параметры ZenClient вернутся к стандартным (включая правила редактора меню). Кейбинды, сохранённые конфиги и темы остаются.";
         float th = WrappedHeight(F_Small, t, w - 8 * S);
         TextWrapped(dl, F_Small, ImVec2(p.x + 4 * S, p.y), C_DIM, t, w - 8 * S);
         ImGui::Dummy(ImVec2(w, th + 8 * S));
@@ -821,3 +821,97 @@ void TabNotify() {
     }
 }
 
+// ================================================================== key binds tab
+const int kTabKeys = 8;
+int g_bindCapture = -1;                 // the action that waits for a key
+int g_bindSure = -1; float g_bindSureT = 0.f;
+
+int BindOwner(int vk) {
+    for (int i = 0; vk && i < BA_Count; ++i) if (g_cfg.binds[i] == vk) return i;
+    return -1;
+}
+// Keys the game itself always listens to: movement and the two keys named in its pause menu.
+bool GameUsesKey(int vk) { return vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D' || vk == 'B' || vk == 'V'; }
+
+void BindRow(int act) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const BindInfo& bi = kBinds[act];
+    const int vk = g_cfg.binds[act];
+    const bool wait = g_bindCapture == act;
+    std::string desc = wait ? "Нажмите клавишу или кнопку мыши. Esc — отмена" : GameUsesKey(vk) ? "Занята и в самой игре: сработают обе" : bi.desc ? bi.desc : "";
+    float w = ImGui::GetContentRegionAvail().x, h = desc.empty() ? 46 * S : 56 * S, pad = 14 * S, bw = 150 * S, xw = 34 * S, bh = 32 * S;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    Card(dl, p, ImVec2(p.x + w, p.y + h), 0.f, wait, 11.f);
+    float tw = w - pad * 2 - bw - xw - 14 * S;
+    TextFit(dl, F_Semi, ImVec2(p.x + pad, desc.empty() ? p.y + (h - F_Semi->FontSize) * 0.5f : p.y + 10 * S), C_TEXT, bi.name, tw);
+    if (!desc.empty()) TextFit(dl, F_Small, ImVec2(p.x + pad, p.y + 31 * S), wait ? Accent() : GameUsesKey(vk) ? RGBA(255, 190, 90) : C_DIM, desc, tw);
+    char id[8];
+    snprintf(id, sizeof id, "bk%d", act);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + w - 8 * S - xw - 6 * S - bw, p.y + (h - bh) * 0.5f));
+    if (Button(id, wait ? "Нажмите…" : vk ? KeyName(vk).c_str() : "Назначить", ImVec2(bw, bh), wait || vk, F_Body)) g_bindCapture = wait ? -1 : act;
+    if (vk) {
+        snprintf(id, sizeof id, "bx%d", act);
+        ImVec2 xp(p.x + w - 8 * S - xw, p.y + (h - bh) * 0.5f);
+        ImGui::SetCursorScreenPos(xp);
+        if (Button(id, "", ImVec2(xw, bh), false)) { g_cfg.binds[act] = 0; g_bindCapture = -1; ConfigMarkDirty(); }
+        DrawIcon(dl, IC_CROSS, ImVec2(xp.x + xw * 0.5f, xp.y + bh * 0.5f), 9 * S, A(C_DIM));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+    ImGui::Dummy(ImVec2(w, 6 * S));
+}
+
+void TabKeys() {
+    const int was = g_bindCapture;
+    const bool click = ImGui::IsMouseClicked(0);
+    static const std::pair<int, const char*> groups[] = {{BA_Restart, "ЗАБЕГ (ESC-МЕНЮ ИГРЫ)"}, {BA_God, "ИГРОК И МИР"}, {BA_FullBright, "ЭКРАН"}, {BA_Count, ""}};
+    for (int g = 0; g < 3; ++g) {
+        SectionLabel(groups[g].second);
+        for (int i = groups[g].first; i < groups[g + 1].first; ++i) BindRow(i);
+    }
+    if (was >= 0 && click && g_bindCapture == was && !ImGui::IsAnyItemActive()) g_bindCapture = -1;     // a click elsewhere cancels
+    SectionLabel("ПОВЕДЕНИЕ");
+    ToggleRow("bcf", "Подтверждать перезапуск и выход", "Клавиша сработает со второго нажатия, чтобы не потерять забег случайно", &g_cfg.bindConfirm);
+    ToggleRow("bto", "Сообщать о переключении", "Показывать уведомление, когда функция включена или выключена клавишей", &g_cfg.bindToast);
+    std::string note = std::string("Клавиши работают, когда меню ZenClient закрыто. Само меню открывает ") + MenuKeyName() + ": эта клавиша меняется во вкладке «Клиент».";
+    Note(note.c_str());
+    bool any = std::any_of(std::begin(g_cfg.binds), std::end(g_cfg.binds), [](int k) { return k != 0; });
+    if (any && Button("bclr", Confirming("bclr") ? "Нажмите ещё раз" : "Убрать все клавиши", ImVec2(210 * S, 36 * S), Confirming("bclr"), F_Body) && ConfirmClick("bclr")) {
+        std::fill(std::begin(g_cfg.binds), std::end(g_cfg.binds), 0);
+        g_bindCapture = -1;
+        ConfigMarkDirty();
+    }
+}
+
+void AssignKey(int vk) {
+    const int act = g_bindCapture;
+    if (vk == UiMenuKeyVk()) { Toast(std::string(MenuKeyName()) + " открывает меню ZenClient, выберите другую клавишу", TK_Warning); return; }
+    g_bindCapture = -1;
+    if (!KeyBindable(vk)) return;
+    int other = BindOwner(vk);
+    if (other >= 0 && other != act) {
+        g_cfg.binds[other] = 0;
+        Toast(KeyName(vk) + " теперь: " + kBinds[act].name + ". Раньше: " + kBinds[other].name, TK_Warning);
+    }
+    g_cfg.binds[act] = vk;
+    ConfigMarkDirty();
+}
+
+void RunBind(int act, int vk) {
+    const BindInfo& bi = kBinds[act];
+    if (!bi.flag) {
+        if (g_cfg.bindConfirm && act != BA_Pause && !(g_bindSure == act && g_time - g_bindSureT < 2.5f)) {
+            g_bindSure = act; g_bindSureT = g_time;
+            Toast(std::string(bi.name) + ": нажмите " + KeyName(vk) + " ещё раз", TK_Warning, TC_Game);
+            return;
+        }
+        g_bindSure = -1;
+        ActionGame(act);
+        return;
+    }
+    bool& v = g_cfg.*bi.flag;
+    v = !v;
+    if (v && act == BA_Fly) g_cfg.noclip = false;      // the same rule as in the "Игрок" tab
+    if (v && act == BA_Noclip) g_cfg.fly = false;
+    ConfigMarkDirty();
+    if (g_cfg.bindToast) Toast(std::string(bi.name) + (v ? ": включено" : ": выключено"), v ? TK_Success : TK_Info, TC_Game);
+}

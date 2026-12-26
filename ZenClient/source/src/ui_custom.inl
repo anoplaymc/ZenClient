@@ -228,6 +228,7 @@ void TabInterface() {
     ToggleRow("cui", "Кастомный интерфейс",
               "Главное меню игры превращается в современное приложение. Все кнопки, переключатели и настройки игры остаются доступны",
               &g_cfg.customUi);
+    ToggleRow("cuipz", "ESC-меню тоже", "Меню паузы во время забега в том же стиле. Работает вместе с кастомным интерфейсом", &g_cfg.cuiPause);
     ToggleRow("cuied", "Режим редактора",
               "Нажмите на любой элемент меню игры: его можно скрыть, переименовать, выделить, закрепить внизу, поднять выше или убрать во всплывашку",
               &g_cfg.cuiEdit);
@@ -282,11 +283,12 @@ void TabInterface() {
         break;
     case 2:
         ToggleRow("hdr", "Заголовок", "Надпись и название игры над кнопками", &c.cuiHeader);
-        if (BeginExpand("##hdrsub", c.cuiHeader, 5 * 56 * S + 64 * S + 48 * S)) {
+        if (BeginExpand("##hdrsub", c.cuiHeader, 6 * 56 * S + 64 * S + 48 * S)) {
             ToggleRow("tag", "Строка над заголовком", nullptr, &c.cuiTag, true);
             TextRow("tagt", "Текст строки", &c.cuiTagText, "Z E N C L I E N T");
             TextRow("t1", "Заголовок", &c.cuiTitle1, "Granny");
             TextRow("t2", "Вторая часть (акцент)", &c.cuiTitle2, "Legacy");
+            TextRow("tpz", "Заголовок ESC-меню", &c.cuiPauseTitle, "Пауза");
             SliderRow("ts", "Размер заголовка", &c.cuiTitleScale, 0.3f, 1.6f, "x%.2f");
             SegRow("ha", "Выравнивание шапки", &c.cuiHeaderAlign, {"Слева", "По центру"});
             EndExpand();
@@ -383,7 +385,7 @@ void TabInterface() {
     case 6: {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float w = ImGui::GetContentRegionAvail().x;
-        const char* info = "Правила создаются в режиме редактора: включите его и нажмите на кнопку или настройку в меню игры.";
+        const char* info = "Правила создаются в режиме редактора: включите его и нажмите на кнопку или настройку в меню игры или в ESC-меню.";
         ImVec2 p = ImGui::GetCursorScreenPos();
         float ih = WrappedHeight(F_Small, info, w - 28 * S) + 20 * S;
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + ih), A(Accent(0.08f)), 11 * S);
@@ -459,6 +461,8 @@ std::vector<std::vector<uintptr_t>> g_pageHistory;
 std::vector<std::string> g_titleStack;      // label of the button that opened each deeper screen
 std::vector<uintptr_t> g_pendingIds;
 std::vector<UiElem> g_rootCopy;             // last first-level screen (drawn under popups)
+std::vector<std::string> g_pageTexts, g_rootTexts;   // texts above the elements of g_page / g_rootCopy
+bool g_pauseLook = false;                   // the game's pause menu is shown, not the main menu
 std::string g_lastPress;
 float g_pendingTime = 0.f, g_emptyTime = 0.f, g_pageTime = 0.f;
 float g_pageAnim = 1.f;
@@ -555,11 +559,15 @@ void GoBack() {
     if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) { ImGui::ClosePopupToLevel(0, true); return; }
     if (g_moreOpen) { g_moreOpen = false; return; }
     for (auto& el : g_page)
-        if (el.kind == UiKind::Button && IsBackLabel(el.label)) {
+        if (!g_pauseLook && el.kind == UiKind::Button && IsBackLabel(el.label)) {
             LOG("custom ui back: pressing '%s'", el.label.c_str());
             ActionUiPress(el);
             return;
         }
+    if (g_pauseLook) {                  // the game itself continues on Escape on the first screen
+        for (auto& el : g_page) if (el.back && el.enabled) { ActionUiPress(el); break; }
+        return;
+    }
     if (g_pageHistory.empty()) return;  // first screen: nothing to go back to
     LOG("custom ui back: escape");
     SendEscape();
@@ -576,8 +584,8 @@ struct PageView { std::vector<ElemView> list, pinned, more; };
 
 PageView Classify(const std::vector<UiElem>& page) {
     PageView pv;
-    bool hasPrimary = false;
-    for (auto& e : page) if (e.kind == UiKind::Button && e.primary) hasPrimary = true;
+    bool hasPrimary = false, hasBack = false;
+    for (auto& e : page) { if (e.kind == UiKind::Button && e.primary) hasPrimary = true; if (e.back) hasBack = true; }
     for (auto& e : page) {
         ElemView v;
         v.el = e;
@@ -591,8 +599,8 @@ PageView Classify(const std::vector<UiElem>& page) {
         v.accent = r && r->accent;
         v.wide = r && r->wide;
         if (v.place == CP_Auto) {
-            if (v.primary) v.place = g_cfg.cuiPrimaryPlace == 0 ? CP_Pinned : CP_List;
-            else if (g_cfg.cuiAutoMore && hasPrimary && e.kind != UiKind::Button) v.place = CP_More;
+            if (v.primary) v.place = g_cfg.cuiPrimaryPlace == 0 && !hasBack ? CP_Pinned : CP_List;   // "yes" stays next to "no"
+            else if (g_cfg.cuiAutoMore && !g_pauseLook && hasPrimary && e.kind != UiKind::Button) v.place = CP_More;
             else v.place = CP_List;
             if (v.primary && g_cfg.cuiPrimaryPlace == 1) v.order -= 1000;
         }
@@ -758,6 +766,7 @@ bool g_interactive = true;   // element presses are executed (false for stale/bl
 bool Act(bool pressed, const ElemView& v) {
     if (!pressed || !g_interactive || g_pageAnim < 0.5f) return false;
     if (g_cfg.cuiEdit) { OpenEditor(v); return false; }
+    if (!v.el.enabled) return false;
     if (v.el.kind == UiKind::Button) g_lastPress = v.label;
     return true;
 }
@@ -884,7 +893,7 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
     else if (g_cfg.cuiPageAnim == 1) off.y = (1 - st) * 16 * K;
     float sa = g_alpha;
     float typeA = el.kind == UiKind::Toggle ? g_cfg.cuiToggleA : el.kind == UiKind::Slider ? g_cfg.cuiSliderA : (pinned || v.primary) && el.kind == UiKind::Button ? g_cfg.cuiPrimaryA : 1.f;
-    g_alpha = sa * ap * st * typeA * (v.hidden ? 0.4f : 1.f);
+    g_alpha = sa * ap * st * typeA * (v.hidden ? 0.4f : 1.f) * (el.enabled ? 1.f : 0.5f);
     int kindSlot = el.kind == UiKind::Toggle ? CC_Toggle : CC_Slider;
     AccentSwap ownCol((el.kind == UiKind::Toggle || el.kind == UiKind::Slider) && g_cfg.cuiColOn[kindSlot], g_cfg.cuiCol[kindSlot]);
     const float tp = g_cfg.cuiTextPad * K;
@@ -916,7 +925,13 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
             float shift = g_cfg.cuiHoverShift ? hv * 8 * K : 0.f;
             float tx = g_cfg.cuiAlign == 0 ? aa.x + tp + shift : (aa.x + bb.x - ts.x) * 0.5f;
             float ty = (aa.y + bb.y - ts.y) * 0.5f;
-            dl->PushClipRect(aa, ImVec2(bb.x - (g_cfg.cuiArrows ? 30 * K : 6 * K), bb.y), true);
+            float right = bb.x - (g_cfg.cuiArrows ? 30 * K : 6 * K);
+            if (!el.note.empty()) {        // the current value, e.g. the key of an action
+                ImVec2 ns = TSl(F_Semi, el.note.c_str());
+                right -= ns.x + 12 * K;
+                TXx(dl, F_Semi, g_cfg.cuiTextScale, ImVec2(right + 4 * K, (aa.y + bb.y - ns.y) * 0.5f), Accent(), el.note.c_str());
+            }
+            dl->PushClipRect(aa, ImVec2(right, bb.y), true);
             TXl(dl, F_Semi, ImVec2(tx, ty), LerpCol(RGBA(220, 224, 232), C_TEXT, hv), label);
             dl->PopClipRect();
             if (g_cfg.cuiBtnStyle == 4 && hv > 0.01f)
@@ -949,7 +964,7 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
         bool hasOv = ov != g_uiOv.end();
         if (hasOv) val = ov->second.value;
         bool pressed = ImGui::InvisibleButton("##sl", ImVec2(w, h));
-        bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive() && !edit && g_interactive;
+        bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive() && !edit && g_interactive && el.enabled;
         if (edit) Act(pressed, v);
         float x0 = a.x + tp, x1 = b.x - tp;
         float mn = el.vmin, mx = el.vmax == el.vmin ? el.vmin + 1 : el.vmax;
@@ -1053,6 +1068,33 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
     ImGui::PopStyleVar();
     g_alpha = sa;
     ImGui::PopID();
+}
+
+// Texts of the pause menu above its elements: a question, a hint or the "name - value" table of the run.
+// Drawn at the cursor and moves it down; returns the used height.
+float DrawTexts(const std::vector<std::string>& texts, float w) {
+    if (texts.empty()) return 0.f;
+    float K = CK(), pad = 16 * K, k = g_cfg.cuiTextScale, fs = FS(F_Body) * k, rowH = fs + 9 * K, h = pad * 2 - 9 * K;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    auto lineH = [&](const std::string& t) { return t.find('\t') != std::string::npos ? rowH : F_Body->CalcTextSizeA(fs, FLT_MAX, w - pad * 2, t.c_str()).y + 9 * K; };
+    for (auto& t : texts) h += lineH(t);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(Accent(0.08f)), std::min(g_cfg.cuiRadius * K, h * 0.5f));
+    float y = p.y + pad;
+    for (auto& t : texts) {
+        size_t tab = t.find('\t');
+        ImVec2 at(p.x + pad, y);
+        if (tab == std::string::npos) dl->AddText(F_Body, fs, at, A(Cc(CC_Text, C_TEXT)), t.c_str(), nullptr, w - pad * 2);
+        else {
+            std::string v = t.substr(tab + 1);
+            TXx(dl, F_Body, k, at, C_DIM, t.substr(0, tab).c_str());
+            TXx(dl, F_Semi, k, ImVec2(p.x + w - pad - TSx(F_Semi, k, v.c_str()).x, y), Cc(CC_Text, C_TEXT), v.c_str());
+        }
+        y += lineH(t);
+    }
+    h += std::max(g_cfg.cuiGap, 8.f) * K;
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+    return h;
 }
 
 // Square or wide button that opens the "More" popup.
@@ -1159,6 +1201,7 @@ struct CuiPopup {
     float t = 0.f, shownH = 0.f, contentH = 0.f;
     int mode = 1;  // 1 centre, 2 bottom sheet, 3 side drawer
     PageView view;
+    std::vector<std::string> texts;
     std::string title;
 };
 CuiPopup g_subPop{"##cuisub"}, g_morePop{"##cuimore"};
@@ -1268,12 +1311,13 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
         float bottomPad = pad * 0.8f;
         float listAvail = std::max(40 * K, (b.y - a.y) - (y - o.y) - (primTop ? 0.f : footH) - bottomPad);
         float listH = 0.f;
-        if (!P.view.list.empty()) {
+        if (!P.view.list.empty() || !P.texts.empty()) {
             ImGui::SetCursorScreenPos(ImVec2(o.x + pad - 4 * K, y));
             ImGui::BeginChild("##plist", ImVec2(w + 8 * K + 6 * S, listAvail), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
             ImVec2 lp = ImGui::GetCursorScreenPos();
             ImGui::SetCursorScreenPos(ImVec2(lp.x + 4 * K + pageOff, lp.y + pageOffY));
-            listH = LayoutList(P.view.list, w, idx);
+            listH = DrawTexts(P.texts, w);
+            if (!P.view.list.empty()) listH += LayoutList(P.view.list, w, idx);
             ImGui::EndChild();
             float shown = std::min(listH, listAvail);
             y += shown;
@@ -1309,17 +1353,24 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
 
 // ================================================================== custom UI: main
 void DrawCustomUi(ImVec2 disp) {
-    bool inMenu;
+    bool inMenu, pause;
     std::vector<UiElem> snap;
+    std::vector<std::string> texts;
     float coins;
+    int day, dayMax;
+    static float modalHold = 0.f;
     {
         std::lock_guard<std::mutex> lk(g_snap.mtx);
-        inMenu = g_snap.inMainMenu && !g_snap.uiSuspended;
+        pause = g_snap.inPause;
+        inMenu = (g_snap.inMainMenu && !g_snap.uiSuspended) || pause;
         snap = g_snap.ui;
+        texts = g_snap.uiTexts;
+        day = g_snap.day; dayMax = g_snap.dayMax;
         coins = g_snap.coins;
     }
     bool want = g_cfg.customUi && inMenu;
-    if (want && !g_wasInCustom) {
+    if (want && (!g_wasInCustom || pause != g_pauseLook)) {
+        g_pauseLook = pause; g_escBackRequest = false; g_pageTexts.clear(); g_rootTexts.clear();
         g_page.clear(); g_pageHistory.clear(); g_titleStack.clear(); g_uiOv.clear(); g_pendingIds.clear();
         g_rootCopy.clear(); g_emptyTime = 0.f; g_moreOpen = false;
     }
@@ -1327,16 +1378,23 @@ void DrawCustomUi(ImVec2 disp) {
     g_customAnim = Approach(g_customAnim, want ? 1.f : 0.f, 9.f * g_cfg.cuiPanelSpeed);
     static float headerAnim = 0.f;
     headerAnim = want ? Approach(headerAnim, 1.f, 9.f * g_cfg.cuiHeaderSpeed) : std::min(headerAnim, g_customAnim);
+    // a window above the pause menu takes Escape for itself; the game learns about its end a little later
+    bool modal = want && pause && (g_moreOpen || ImGui::GetCurrentContext()->OpenPopupStack.Size > 0);
+    modalHold = modal ? 0.15f : std::max(0.f, modalHold - g_dt);
+    g_uiModal = modalHold > 0.f;
     if (g_customAnim <= 0.002f) { g_subPop.t = g_morePop.t = 0.f; return; }
 
     // own accent for the custom UI only
     AccentSwap ownAccent(g_cfg.cuiOwnAccent, g_cfg.cuiAccent);
 
-    if (want) UpdatePage(snap);
+    if (want) {
+        UpdatePage(snap);
+        if (g_pageTexts != texts && IdsOf(g_page) == IdsOf(snap)) g_pageTexts = texts;
+    }
     TickOverrides();
     g_backCooldown = std::max(0.f, g_backCooldown - g_dt);
     if (g_escBackRequest.exchange(false) && want) GoBack();
-    if (g_pageHistory.empty() && !g_page.empty()) g_rootCopy = g_page;
+    if (g_pageHistory.empty() && !g_page.empty()) { g_rootCopy = g_page; g_rootTexts = g_pageTexts; }
     g_pageAnim = g_cfg.cuiPageAnim == 3 ? 1.f : Approach(g_pageAnim, 1.f, 9.f * g_cfg.cuiPageSpeed);
     g_pageTime += g_dt;
 
@@ -1357,11 +1415,11 @@ void DrawCustomUi(ImVec2 disp) {
         if (it != g_cuiPages.end() && !it->second.title.empty()) pageTitle = it->second.title;
     }
     if (pageTitle.empty() && !g_titleStack.empty()) pageTitle = g_titleStack.back();
-    if (pageTitle.empty()) pageTitle = "Настройки";
+    if (pageTitle.empty()) pageTitle = g_pauseLook ? "Пауза" : "Настройки";
     bool subPopup = pmode > 0;
     PageView cur = Classify(g_page);
     PageView panel = subPopup ? Classify(g_rootCopy) : cur;
-    if (want && subPopup) { g_subPop.open = true; g_subPop.view = cur; g_subPop.mode = pmode; g_subPop.title = pageTitle; g_subPop.isMore = false; }
+    if (want && subPopup) { g_subPop.open = true; g_subPop.view = cur; g_subPop.texts = g_pageTexts; g_subPop.mode = pmode; g_subPop.title = pageTitle; g_subPop.isMore = false; }
     else g_subPop.open = false;
     if (g_moreOpen && (!want || cur.more.empty())) g_moreOpen = false;
     if (g_moreOpen) {
@@ -1488,21 +1546,30 @@ void DrawCustomUi(ImVec2 disp) {
             TXx(dl, F_Small, c.cuiTagScale, ImVec2(alignX(ts.x), y), Cc(CC_Tag, Accent()), c.cuiTagText.c_str());
             y += ts.y + 4 * K;
         }
-        if (!c.cuiTitle1.empty() || !c.cuiTitle2.empty()) {
+        const std::string &title1 = g_pauseLook ? c.cuiPauseTitle : c.cuiTitle1, title2 = g_pauseLook ? std::string() : c.cuiTitle2;
+        if (!title1.empty() || !title2.empty()) {
             float fs = F_Huge->FontSize * c.cuiScale * c.cuiTitleScale;
-            float w1 = c.cuiTitle1.empty() ? 0 : F_Huge->CalcTextSizeA(fs, FLT_MAX, 0, c.cuiTitle1.c_str()).x;
-            float w2 = c.cuiTitle2.empty() ? 0 : F_Huge->CalcTextSizeA(fs, FLT_MAX, 0, c.cuiTitle2.c_str()).x;
+            float w1 = title1.empty() ? 0 : F_Huge->CalcTextSizeA(fs, FLT_MAX, 0, title1.c_str()).x;
+            float w2 = title2.empty() ? 0 : F_Huge->CalcTextSizeA(fs, FLT_MAX, 0, title2.c_str()).x;
             float g = (w1 > 0 && w2 > 0) ? 14 * K * c.cuiTitleScale : 0.f;
             float tx = alignX(w1 + g + w2) - 3 * K * c.cuiTitleScale;
-            if (w1 > 0) dl->AddText(F_Huge, fs, ImVec2(tx, y), A(Cc(CC_Title, C_TEXT)), c.cuiTitle1.c_str());
-            if (w2 > 0) dl->AddText(F_Huge, fs, ImVec2(tx + w1 + g, y), A(Cc(CC_Title2, Accent())), c.cuiTitle2.c_str());
+            if (w1 > 0) dl->AddText(F_Huge, fs, ImVec2(tx, y), A(Cc(CC_Title, C_TEXT)), title1.c_str());
+            if (w2 > 0) dl->AddText(F_Huge, fs, ImVec2(tx + w1 + g, y), A(Cc(CC_Title2, Accent())), title2.c_str());
             y += fs * 1.08f + 10 * K;
         }
     }
-    float backT = Anim("##cuiback", (c.cuiBackBtn && depth > 0 && !subPopup && !g_page.empty()) ? 1.f : 0.f, 12.f);
-    if (c.cuiCoins || backT > 0.01f || (c.cuiBackBtn && depth > 0 && !subPopup)) {
+    if (g_pauseLook && day > 0) {
+        char db[48];
+        if (dayMax > 0) snprintf(db, sizeof db, "День %d из %d", day, dayMax); else snprintf(db, sizeof db, "День %d", day);
+        ImVec2 ds = TS(F_Title, db);
+        TX(dl, F_Title, ImVec2(alignX(ds.x), y), C_DIM, db);
+        y += ds.y + 10 * K;
+    }
+    const bool coinPill = c.cuiCoins && !g_pauseLook;
+    float backT = Anim("##cuiback", (c.cuiBackBtn && !g_pauseLook && depth > 0 && !subPopup && !g_page.empty()) ? 1.f : 0.f, 12.f);
+    if (coinPill || backT > 0.01f || (c.cuiBackBtn && !g_pauseLook && depth > 0 && !subPopup)) {
         float rowH = 32 * K;
-        if (c.cuiCoins) {
+        if (coinPill) {
             static float coinsShown = -1.f, pillW = 0.f;
             coinsShown = coinsShown < 0 ? coins : Approach(coinsShown, coins, 8.f);
             if (std::fabs(coinsShown - coins) < 0.5f) coinsShown = coins;
@@ -1566,8 +1633,9 @@ void DrawCustomUi(ImVec2 disp) {
         }
         Text(cdl, F_Title, ImVec2(p.x + 52 * S, p.y + 9 * S), C_TEXT, "Загрузка…");
         ImGui::Dummy(ImVec2(listW, 50 * S));
-    } else if (!panel.list.empty()) {
-        LayoutList(panel.list, listW, idx);
+    } else {
+        DrawTexts(subPopup ? g_rootTexts : g_pageTexts, listW);
+        if (!panel.list.empty()) LayoutList(panel.list, listW, idx);
     }
     g_alpha = sa;
     ImGui::EndChild();
@@ -1585,7 +1653,7 @@ void DrawCustomUi(ImVec2 disp) {
     }
     // footer hint
     if (c.cuiHint) {
-        std::string hintS = (depth == 0 ? std::string() : std::string("Esc — назад   ·   ")) + MenuKeyName() + " — меню ZenClient";
+        std::string hintS = (depth ? "Esc — назад   ·   " : g_pauseLook ? "Esc — продолжить   ·   V — о забеге   ·   " : "") + std::string(MenuKeyName()) + " — меню ZenClient";
         const char* hint = hintS.c_str();
         float hfs = F_Small->FontSize * c.cuiHintScale;
         ImVec2 hs = F_Small->CalcTextSizeA(hfs, FLT_MAX, 0.f, hint);

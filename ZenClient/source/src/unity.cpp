@@ -233,6 +233,10 @@ Il2CppArray* GetComponentsInChildren(Il2CppObject* c, void* k) {
     // (type, useSearchTypeAsArrayReturnType, recursive, includeInactive, reverse, resultList)
     return i_GetComponentsInternal(go, il2::TypeObject(k), true, true, false, false, nullptr);
 }
+Il2CppArray* ComponentsIn(Il2CppObject* go, void* k, bool recursive, bool includeInactive) {
+    if (!il2::Alive(go) || !k || !i_GetComponentsInternal) return nullptr;
+    return i_GetComponentsInternal(go, il2::TypeObject(k), true, recursive, includeInactive, false, nullptr);
+}
 int Layer(Il2CppObject* go) { return il2::Alive(go) ? f_GetLayer(go, nullptr) : -1; }
 bool ActiveInHierarchy(Il2CppObject* go) { return il2::Alive(go) && f_ActiveInHierarchy(go, nullptr); }
 

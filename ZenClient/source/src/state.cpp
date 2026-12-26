@@ -22,6 +22,8 @@ std::atomic<bool> g_overlayReady{false};
 std::atomic<bool> g_disclaimerOpen{true};
 std::atomic<unsigned long long> g_escPassUntil{0};
 std::atomic<bool> g_escBackRequest{false};
+std::atomic<bool> g_gameKeyWait{false};
+std::atomic<bool> g_uiModal{false};
 std::atomic<int> g_shotRequest{0};
 std::string g_shotName;
 std::map<std::string, CuiElemRule> g_cuiRules;
@@ -39,6 +41,53 @@ void RunMainQueue() {
     std::vector<std::function<void()>> q;
     { std::lock_guard<std::mutex> lk(g_qMtx); q.swap(g_queue); }
     for (auto& f : q) f();
+}
+
+// ---------------- key binds ----------------
+const BindInfo kBinds[BA_Count] = {
+    {"bind_restart", "Restart Run", "Сразу начинает забег заново, без ESC-меню", nullptr},
+    {"bind_pause", "Пауза / продолжить", "Открывает и закрывает ESC-меню игры", nullptr},
+    {"bind_to_menu", "Выйти в главное меню", "Quit Game из ESC-меню", nullptr},
+    {"bind_god", "God Mode", nullptr, &Config::god},
+    {"bind_invisible", "Невидимость", nullptr, &Config::invisible},
+    {"bind_freeze", "Заморозка врагов", nullptr, &Config::freezeEnemies},
+    {"bind_fly", "Полёт", nullptr, &Config::fly},
+    {"bind_noclip", "Noclip", nullptr, &Config::noclip},
+    {"bind_speed", "Ускорение", nullptr, &Config::speed},
+    {"bind_fov", "Свой угол обзора", nullptr, &Config::fovOn},
+    {"bind_time", "Скорость времени", nullptr, &Config::timeOn},
+    {"bind_full_bright", "Full Bright", nullptr, &Config::fullBright},
+    {"bind_hitboxes", "Хитбоксы", nullptr, &Config::hitboxes},
+    {"bind_radar", "Радар", nullptr, &Config::radarOn},
+    {"bind_hud", "Информационная панель", nullptr, &Config::hudOn},
+    {"bind_clean", "Чистый экран", nullptr, &Config::cleanScreen},
+};
+
+bool KeyBindable(int vk) {
+    if (vk < VK_MBUTTON || vk > 0xFE || vk == VK_CANCEL || vk == VK_ESCAPE || vk == VK_LWIN || vk == VK_RWIN) return false;
+    if (vk >= VK_SHIFT && vk <= VK_MENU) return false;         // reported together with the left / right variants
+    return !(vk >= VK_PROCESSKEY && vk <= VK_PACKET);
+}
+
+// Names do not depend on the keyboard layout (the same key is "R" with a Russian layout too).
+std::string KeyName(int vk) {
+    if (vk <= 0) return "—";
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
+    char b[24];
+    if (vk >= VK_F1 && vk <= VK_F24) { snprintf(b, sizeof b, "F%d", vk - VK_F1 + 1); return b; }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { snprintf(b, sizeof b, "Num %d", vk - VK_NUMPAD0); return b; }
+    static const struct { int vk; const char* name; } names[] = {
+        {VK_MBUTTON, "Колесо мыши"}, {VK_XBUTTON1, "Мышь 4"}, {VK_XBUTTON2, "Мышь 5"}, {VK_BACK, "Backspace"}, {VK_TAB, "Tab"},
+        {VK_RETURN, "Enter"}, {VK_PAUSE, "Pause"}, {VK_CAPITAL, "Caps Lock"}, {VK_SPACE, "Пробел"}, {VK_PRIOR, "Page Up"}, {VK_NEXT, "Page Down"},
+        {VK_END, "End"}, {VK_HOME, "Home"}, {VK_LEFT, "Стрелка влево"}, {VK_UP, "Стрелка вверх"}, {VK_RIGHT, "Стрелка вправо"}, {VK_DOWN, "Стрелка вниз"},
+        {VK_SNAPSHOT, "Print Screen"}, {VK_INSERT, "Insert"}, {VK_DELETE, "Delete"}, {VK_APPS, "Меню"}, {VK_MULTIPLY, "Num *"}, {VK_ADD, "Num +"},
+        {VK_SUBTRACT, "Num -"}, {VK_DECIMAL, "Num ."}, {VK_DIVIDE, "Num /"}, {VK_NUMLOCK, "Num Lock"}, {VK_SCROLL, "Scroll Lock"},
+        {VK_LSHIFT, "Левый Shift"}, {VK_RSHIFT, "Правый Shift"}, {VK_LCONTROL, "Левый Ctrl"}, {VK_RCONTROL, "Правый Ctrl"}, {VK_LMENU, "Левый Alt"}, {VK_RMENU, "Правый Alt"},
+        {VK_OEM_1, ";"}, {VK_OEM_PLUS, "="}, {VK_OEM_COMMA, ","}, {VK_OEM_MINUS, "-"}, {VK_OEM_PERIOD, "."}, {VK_OEM_2, "/"}, {VK_OEM_3, "`"},
+        {VK_OEM_4, "["}, {VK_OEM_5, "\\"}, {VK_OEM_6, "]"}, {VK_OEM_7, "'"}, {VK_OEM_102, "\\ (доп.)"}};
+    for (auto& n : names) if (n.vk == vk) return n.name;
+    snprintf(b, sizeof b, "Клавиша %d", vk);
+    return b;
 }
 
 // ---------------- config file ----------------
@@ -66,6 +115,8 @@ Entry g_entries[] = {
     {"fly_speed", 'f', &g_cfg.flySpeed},
     {"unlock_all", 'b', &g_cfg.unlockAll},
     {"custom_ui", 'b', &g_cfg.customUi},
+    {"cui_pause", 'b', &g_cfg.cuiPause},
+    {"cui_pause_title", 's', &g_cfg.cuiPauseTitle},
     {"accent_r", 'f', &g_cfg.accent[0]},
     {"accent_g", 'f', &g_cfg.accent[1]},
     {"accent_b", 'f', &g_cfg.accent[2]},
@@ -266,6 +317,13 @@ Entry g_entries[] = {
     COL3("toast_info", g_cfg.toastCol[TK_Info]), COL3("toast_ok", g_cfg.toastCol[TK_Success]),
     COL3("toast_warn", g_cfg.toastCol[TK_Warning]), COL3("toast_err", g_cfg.toastCol[TK_Error]),
     {"theme", 's', &g_cfg.theme},
+#define BIND(k, a) {"bind_" k, 'i', &g_cfg.binds[a], 0, 254}
+    BIND("restart", BA_Restart), BIND("pause", BA_Pause), BIND("to_menu", BA_ToMenu), BIND("god", BA_God), BIND("invisible", BA_Invisible),
+    BIND("freeze", BA_Freeze), BIND("fly", BA_Fly), BIND("noclip", BA_Noclip), BIND("speed", BA_Speed), BIND("fov", BA_Fov), BIND("time", BA_Time),
+    BIND("full_bright", BA_FullBright), BIND("hitboxes", BA_Hitboxes), BIND("radar", BA_Radar), BIND("hud", BA_Hud), BIND("clean", BA_Clean),
+#undef BIND
+    {"bind_confirm", 'b', &g_cfg.bindConfirm},
+    {"bind_toast", 'b', &g_cfg.bindToast},
 };
 // The same setting inside another Config object.
 void* In(Config& c, const Entry& e) { return (char*)&c + ((char*)e.ptr - (char*)&g_cfg); }
@@ -351,6 +409,7 @@ static void ConfigSanitize(Config& c) {
         clampf(c.espThick, 0.5f, 4.f); clampf(c.espFill, 0.f, 0.5f); clampf(c.espLabelScale, 0.6f, 2.f);
         clampf(c.espMaxDist, 10.f, 300.f); clampi(c.toastPos, 0, 5); clampf(c.toastTime, 1.f, 10.f);
         clampf(c.fov, 40.f, 130.f); clampf(c.timeScale, 0.1f, 3.f);
+        for (int& vk : c.binds) if (!KeyBindable(vk)) vk = 0;
     }
 }
 
@@ -489,7 +548,8 @@ std::string U8(const std::wstring& w) {
     return s;
 }
 // keys that describe the UI session rather than settings
-bool NotInProfile(const char* k) { return !strcmp(k, "tab") || !strcmp(k, "cui_subtab") || !strcmp(k, "profile"); }
+// (and the key binds: they stay the same whichever config is loaded)
+bool NotInProfile(const char* k) { return !strcmp(k, "tab") || !strcmp(k, "cui_subtab") || !strcmp(k, "profile") || !strncmp(k, "bind_", 5); }
 
 std::string ProfilesDir() { return g_baseDir + "configs\\"; }
 std::string SafeName(std::string n) {
@@ -714,7 +774,7 @@ static std::string SettingLabel(const std::string& key) {
         {"toast_ok", "цвет успеха"}, {"toast_warn", "цвет предупреждения"}, {"toast_err", "цвет ошибки"}, {"hud_pos", "угол"}, {"hud_scale", "размер"},
         {"hud_alpha", "непрозрачность фона"}, {"hud_off_y", "отступ"}, {"hud_day", "день"}, {"hud_enemy", "ближайший враг"}, {"hud_items", "предметы рядом"},
         {"hud_coins", "монеты"}, {"hud_coords", "координаты"}, {"hud_mods", "включённые функции"}, {"radar_items", "предметы"}, {"radar_pos", "угол"},
-        {"radar_size", "размер"}, {"radar_range", "радиус обзора"}, {"cui_layout", "расположение"}, {"cui_panel_w", "ширина панели"}, {"cui_off_x", "сдвиг по горизонтали"},
+        {"radar_size", "размер"}, {"radar_range", "радиус обзора"}, {"cui_pause", "ESC-меню"}, {"cui_pause_title", "заголовок ESC-меню"}, {"cui_layout", "расположение"}, {"cui_panel_w", "ширина панели"}, {"cui_off_x", "сдвиг по горизонтали"},
         {"cui_off_y", "сдвиг по вертикали"}, {"cui_scale", "размер"}, {"cui_columns", "колонки"}, {"cui_bg", "фон"}, {"cui_dim", "затемнение сцены"},
         {"cui_panel_alpha", "непрозрачность панели"}, {"cui_panel", "цвет панели"}, {"cui_panel2", "второй цвет панели"}, {"cui_glow", "свечение внизу"},
         {"cui_own_accent", "свой акцент"}, {"cui_accent", "цвет акцента"}, {"cui_header", "шапка"}, {"cui_tag", "строка над заголовком"}, {"cui_coins", "баланс монет"},
@@ -1032,7 +1092,7 @@ bool ProfileImport(const std::string& text, const std::string& fallbackName, std
 static bool NotInTheme(const char* k) {
     static const char* skip[] = {"cui_subtab", "cui_layout", "cui_panel_w", "cui_off_x", "cui_off_y", "cui_columns", "cui_sub_mode", "cui_popup_outside",
                                  "cui_popup_primary_in", "cui_auto_more", "cui_more_label", "cui_title1", "cui_title2", "cui_tag_text", "cui_coins",
-                                 "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
+                                 "cui_pause", "cui_pause_title", "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
                                  "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status"};
     for (auto s : skip) if (!strcmp(k, s)) return true;
     static const char* pre[] = {"cui_", "accent_", "menu_", "wm_bg_", "wm_style", "wm_border", "toast_anim", "toast_style", "toast_alpha"};

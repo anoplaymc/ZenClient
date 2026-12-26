@@ -13,6 +13,11 @@ enum ItemCat { IT_Key = 0, IT_Tool, IT_Weapon, IT_Part, IT_Other, IT_Count };
 enum ToastKind { TK_Info = 0, TK_Success, TK_Warning, TK_Error, TK_Count };
 enum ToastCat { TC_General = 0, TC_Configs, TC_Themes, TC_Game, TC_Count };
 
+// Actions that can be bound to a key; kBinds (state.cpp) describes them in the same order.
+enum BindAct { BA_Restart = 0, BA_Pause, BA_ToMenu,             // actions of the game's pause menu
+               BA_God, BA_Invisible, BA_Freeze, BA_Fly, BA_Noclip, BA_Speed, BA_Fov, BA_Time,
+               BA_FullBright, BA_Hitboxes, BA_Radar, BA_Hud, BA_Clean, BA_Count };
+
 struct Config {
     // Client
     bool watermark = true;
@@ -37,6 +42,8 @@ struct Config {
     bool unlockAll = false;
     // Interface
     bool customUi = false;
+    bool cuiPause = true;          // the pause (ESC) menu too, while customUi is on
+    std::string cuiPauseTitle = "Пауза";
     // ---- custom main-menu UI (cui*) ----
     bool cuiEdit = false;          // editor mode (not saved)
     int cuiSubTab = 0;             // sub-section of the Interface tab
@@ -171,11 +178,19 @@ struct Config {
     bool animations = true;
     float animSpeed = 1.0f;
     int tab = 0;
+    // ---- key binds: virtual-key codes, 0 = not bound. They belong to the player, not to a config file.
+    int binds[BA_Count] = {};
+    bool bindConfirm = false;      // restart / leave only on the second press
+    bool bindToast = true;
     std::string profile;           // active config name (configs\<name>.json)
     std::string theme;             // last applied theme
 };
 
 extern Config g_cfg;
+struct BindInfo { const char* key; const char* name; const char* desc; bool Config::*flag; };   // flag: the setting it switches
+extern const BindInfo kBinds[BA_Count];
+std::string KeyName(int vk);
+bool KeyBindable(int vk);       // left / right mouse button, Escape and the Windows keys stay free
 void ConfigLoad();
 void ConfigSave();          // writes ZenClient/config.ini
 void ConfigMarkDirty();     // debounced save (render thread calls ConfigTick)
@@ -215,6 +230,9 @@ struct UiElem {
     float sx = 0, sy = 0;  // screen position (for ordering)
     bool primary = false;  // main call-to-action (Play)
     bool external = false; // opens a game screen shown without the custom UI (Game Jolt)
+    bool enabled = true;   // false: shown, but cannot be pressed at the moment
+    bool back = false;     // leaves this screen (pause menu)
+    std::string note;      // value on the right side of a button
 };
 
 struct Snapshot {
@@ -228,11 +246,12 @@ struct Snapshot {
     int screenW = 0, screenH = 0;
     bool inMainMenu = false;
     bool inGame = false;
+    bool inPause = false;               // the pause menu is open and shown by the custom UI
     float coins = 0;
     int day = 0;                        // current day of the run (0 = unknown / not in a run)
     int dayMax = 0;                     // last day (5, or 6 with the extra day)
     std::vector<UiElem> ui;
-    std::vector<std::string> uiTexts;   // visible informational texts (custom UI)
+    std::vector<std::string> uiTexts;   // texts of the pause screen; "name\tvalue" = two columns
     bool uiLoading = false;
     bool uiSuspended = false;           // custom UI temporarily hidden (e.g. Game Jolt panel)
 };
@@ -245,6 +264,8 @@ extern std::atomic<bool> g_overlayReady;
 extern std::atomic<bool> g_disclaimerOpen;
 extern std::atomic<unsigned long long> g_escPassUntil;  // GetTickCount64 deadline: an Escape sent by the custom UI reaches the game
 extern std::atomic<bool> g_escBackRequest;   // real Escape pressed under the custom UI -> UI goes back   // startup disclaimer is on screen
+extern std::atomic<bool> g_gameKeyWait;      // the game waits for a new key (its own "Rebind Keys")
+extern std::atomic<bool> g_uiModal;          // a ZenClient window is open above the pause menu: Escape is not for the game
 extern std::atomic<int> g_shotRequest;  // dev: screenshot request counter
 extern std::string g_shotName;
 
