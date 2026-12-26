@@ -13,10 +13,9 @@ if ($head -notmatch 'ZEN_VERSION "([0-9]+(\.[0-9]+)*)"') { throw 'src\version.hp
 $version = $Matches[1]
 if ($Notes.Length -gt 1900) { throw 'The notes are too long (1900 characters at most)' }
 
-# The version inside the built files must match, otherwise clients would be offered the update forever.
-# Only binary files are listed: git may change line endings of text files, and their checksums with them.
+# The version inside the built files must match: a forgotten build would publish the old client under a new number.
 $latin = [Text.Encoding]::GetEncoding(28591)
-$files = @(@('ZenClient/ZenClient.dll', "ZenClient $version starting"), @('ZenClient.exe', "v$version`0"))
+$files = @(@('ZenClient/ZenClient.dll', "ZenClient $version starting"), @('ZenClient.exe', "launcher $version, installed"))
 foreach ($f in $files) {
     $p = Join-Path $game $f[0]
     if (-not (Test-Path -LiteralPath $p)) { throw "Not found: $p" }
@@ -34,12 +33,8 @@ if (Test-Path -LiteralPath $minFile) { $min = [IO.File]::ReadAllText($minFile).T
 if ($Required) { $min = $version; [IO.File]::WriteAllText($minFile, $min) }
 
 New-Item -ItemType Directory -Force (Join-Path $Out 'ZenClient\source') | Out-Null
-$list = foreach ($f in $files) {
-    $dst = Join-Path $Out $f[0]
-    Copy-Item -LiteralPath (Join-Path $game $f[0]) $dst -Force
-    [ordered]@{ path = $f[0]; size = (Get-Item -LiteralPath $dst).Length; sha256 = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLower() }
-}
-$json = [ordered]@{ version = $version; min_version = $min; notes = $Notes; files = @($list) } | ConvertTo-Json -Depth 4
+foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $game $f[0]) (Join-Path $Out $f[0]) }
+$json = [ordered]@{ version = $version; min_version = $min; notes = $Notes } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $Out 'update.json'), $json, (New-Object Text.UTF8Encoding($false)))
 # readme and sources; settings, logs and build results stay out
 if (Test-Path -LiteralPath "$client\README.txt") { Copy-Item -LiteralPath "$client\README.txt" (Join-Path $Out 'ZenClient') }

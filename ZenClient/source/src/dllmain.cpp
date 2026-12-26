@@ -7,7 +7,6 @@
 #include "overlay.hpp"
 #include "state.hpp"
 #include "log.hpp"
-#include "update.hpp"
 #include "version.hpp"
 
 static HMODULE g_self = nullptr;
@@ -29,7 +28,6 @@ static DWORD WINAPI InitThread(LPVOID) {
     zlog::Init(g_baseDir + "zen.log");
     LOG("ZenClient " ZEN_VERSION " starting, base=%s", g_baseDir.c_str());
     ConfigLoad();
-    UpdateStart();
     if (MH_Initialize() != MH_OK) { LOG("MinHook init failed"); return 1; }
     // The overlay does not depend on IL2CPP: hook Present right away so the startup disclaimer is
     // visible from the very first frames.

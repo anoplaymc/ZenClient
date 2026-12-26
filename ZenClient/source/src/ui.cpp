@@ -2,7 +2,6 @@
 #include "ui.hpp"
 #include "state.hpp"
 #include "features.hpp"
-#include "update.hpp"
 #include "version.hpp"
 #include "log.hpp"
 #include "imgui.h"
@@ -96,7 +95,7 @@ std::vector<ToastItem> g_toasts;
 struct ToastLog { std::string text, time; int kind, cat; };
 std::deque<ToastLog> g_toastLog;          // everything of this session, newest last (100 entries)
 unsigned g_toastLogSerial = 0, g_toastLogSeen = 0;
-const char* kToastCats[TC_Count] = {"Общие", "Конфиги", "Темы", "Действия в игре", "Обновления"};
+const char* kToastCats[TC_Count] = {"Общие", "Конфиги", "Темы", "Действия в игре"};
 // Height already taken at a screen edge, so that overlay blocks stack instead of overlapping:
 // 0 top centre, 1 top left, 2 top right, 3 bottom left, 4 bottom centre, 5 bottom right (as Config::wmPos).
 float g_edge[6] = {};
@@ -126,7 +125,7 @@ void TextWrapped(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* t, fl
 float WrappedHeight(ImFont* f, const char* t, float w) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, w, t).y; }
 
 // ------------------------------------------------------------------ icons (vector)
-enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_UPDATE, IC_CROSS };
+enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS };
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
     float th = 1.6f * S;
     switch (ic) {
@@ -196,18 +195,6 @@ void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
         dl->PathLineTo(ImVec2(c.x - r * 0.55f, c.y + r * 0.3f));
         dl->PathStroke(col, ImDrawFlags_Closed, th);
         dl->AddLine(ImVec2(c.x - r * 0.2f, c.y + r * 0.85f), ImVec2(c.x + r * 0.2f, c.y + r * 0.85f), col, th);
-        break;
-    case IC_UPDATE:
-        dl->AddLine(ImVec2(c.x, c.y - r * 0.85f), ImVec2(c.x, c.y + r * 0.3f), col, th);
-        dl->PathLineTo(ImVec2(c.x - r * 0.45f, c.y - r * 0.12f));
-        dl->PathLineTo(ImVec2(c.x, c.y + r * 0.33f));
-        dl->PathLineTo(ImVec2(c.x + r * 0.45f, c.y - r * 0.12f));
-        dl->PathStroke(col, 0, th);
-        dl->PathLineTo(ImVec2(c.x - r * 0.8f, c.y + r * 0.35f));
-        dl->PathLineTo(ImVec2(c.x - r * 0.8f, c.y + r * 0.8f));
-        dl->PathLineTo(ImVec2(c.x + r * 0.8f, c.y + r * 0.8f));
-        dl->PathLineTo(ImVec2(c.x + r * 0.8f, c.y + r * 0.35f));
-        dl->PathStroke(col, 0, th);
         break;
     case IC_CROSS:
         dl->AddLine(ImVec2(c.x - r * 0.42f, c.y - r * 0.42f), ImVec2(c.x + r * 0.42f, c.y + r * 0.42f), col, th * 1.3f);
@@ -758,7 +745,6 @@ const TabDef kTabs[] = {
     {"Тема", "Готовые и свои темы, цвета, окно меню", IC_PALETTE},
     {"Клиент", "Клавиша, водяной знак, панель и радар", IC_GEAR},
     {"Конфиги", "Сохранение, сравнение, импорт и экспорт", IC_FOLDER},
-    {"Обновления", "Новые версии ZenClient с GitHub", IC_UPDATE},
     {"Уведомления", "Вид, цвета, категории и история", IC_BELL},
 };
 const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs);
@@ -1095,7 +1081,6 @@ void TabClient() {
 }
 
 #include "ui_tabs.inl"
-#include "ui_updates.inl"
 
 // ------------------------------------------------------------------ main menu window
 void DrawMenu(ImVec2 disp) {
@@ -1179,12 +1164,6 @@ void DrawMenu(ImVec2 disp) {
         if (g_cfg.menuIcons) DrawIcon(dl, kTabs[i].icon, ImVec2(a.x + 38 * S + hv * 2 * S, y + th * 0.5f), 8 * S, A(ic));
         Text(dl, F_Semi, ImVec2(a.x + (g_cfg.menuIcons ? 58 : 30) * S + hv * 2 * S, y + (th - F_Semi->FontSize) * 0.5f), LerpCol(LerpCol(C_DIM, C_TEXT, hv), C_TEXT, sel), kTabs[i].name);
     }
-    // a new version is waiting: dot at the "Updates" tab
-    if (UpdateGet().found) {
-        float y = ty0 + 7 * (th + tabGap) + th * 0.5f, pl = 0.5f + 0.5f * std::sin(g_time * 3.f);
-        dl->AddCircleFilled(ImVec2(a.x + side - 28 * S, y), (4 + 3 * pl) * S, A(Accent(0.22f)), 16);
-        dl->AddCircleFilled(ImVec2(a.x + side - 28 * S, y), 4 * S, A(Accent()), 16);
-    }
     // ---- status at the bottom of the sidebar
     bool inGame, inMenu;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame; inMenu = g_snap.inMainMenu; }
@@ -1216,8 +1195,7 @@ void DrawMenu(ImVec2 disp) {
     case 4: TabTheme(); break;
     case 5: TabClient(); break;
     case 6: TabConfigs(); break;
-    case 7: TabUpdates(); break;
-    case 8: TabNotify(); break;
+    case 7: TabNotify(); break;
     }
     ImGui::Dummy(ImVec2(0, 8 * S));
     ImGui::PopStyleVar();
@@ -1392,13 +1370,13 @@ void UiOnResize(float w, float h) {
 bool UiWantsInput() {
     bool inMenu;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inMenu = g_snap.inMainMenu && !g_snap.uiSuspended; }
-    return g_open || ModalOpen() || (g_cfg.customUi && inMenu);
+    return g_open || g_disclaimerOpen || (g_cfg.customUi && inMenu);
 }
 
 bool UiCustomActive() {
     bool inMenu;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inMenu = g_snap.inMainMenu && !g_snap.uiSuspended; }
-    return g_cfg.customUi && inMenu && !g_open && !ModalOpen();
+    return g_cfg.customUi && inMenu && !g_open && !g_disclaimerOpen;
 }
 
 void UiSetMenuOpen(bool open) {
@@ -1422,7 +1400,6 @@ void UiFrame(float dt) {
     DrawEsp(ImGui::GetBackgroundDrawList(), disp);
     DrawCustomUi(disp);
     DrawMenu(disp);
-    DrawUpdates(disp);
     DrawDisclaimer(disp);
     DrawWatermark(ImGui::GetForegroundDrawList(), disp);
     DrawHud(ImGui::GetForegroundDrawList(), disp);

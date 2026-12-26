@@ -36,14 +36,14 @@ done
 
 echo "  LD ZenClient.dll"
 $CXX -shared -static -s -Wl,-Map=build/zen.map -o ../ZenClient.dll "${objs[@]}" \
-  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lcomdlg32 -lshell32 -lwinhttp -lbcrypt -luser32 -lkernel32 -Wl,--subsystem,windows
+  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lcomdlg32 -lshell32 -luser32 -lkernel32 -Wl,--subsystem,windows
 
 $CXX -shared -static -o build/ZenClient_dbg.dll "${objs[@]}" \
-  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lcomdlg32 -lshell32 -lwinhttp -lbcrypt -luser32 -lkernel32 -Wl,--subsystem,windows
+  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lcomdlg32 -lshell32 -luser32 -lkernel32 -Wl,--subsystem,windows
 echo "  LD ZenClient.exe"
 IMOBJS=("$OUT/obj/imgui.o" "$OUT/obj/imgui_draw.o" "$OUT/obj/imgui_tables.o" "$OUT/obj/imgui_widgets.o" "$OUT/obj/imgui_impl_win32.o" "$OUT/obj/imgui_impl_dx11.o")
 $CXX -O2 -std=c++20 -municode -mwindows -static -s -DUNICODE -D_UNICODE -DNOMINMAX -I$IMGUI -I$IMGUI/backends $IMCFG \
-  launcher/launcher.cpp "${IMOBJS[@]}" -o ../../ZenClient.exe -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lshell32
+  launcher/launcher.cpp launcher/update.cpp "${IMOBJS[@]}" -o ../../ZenClient.exe -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 -lgdi32 -lshell32 -lwinhttp
 
 echo "OK"
 ls -la ../ZenClient.dll ../../ZenClient.exe

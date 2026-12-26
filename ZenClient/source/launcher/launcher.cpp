@@ -1,7 +1,7 @@
 // ZenClient Launcher: a small GUI (Dear ImGui + D3D11) that starts Granny Legacy either with ZenClient
 // (ZenClient\ZenClient.dll is loaded into the game) or as the vanilla game.
 // Works on Windows and under Steam Proton. Command line: --zen / --vanilla start immediately without the GUI.
-#include "../src/version.hpp"
+#include "update.hpp"
 #include <windows.h>
 #include <d3d11.h>
 #include <tlhelp32.h>
@@ -18,6 +18,7 @@
 #include "imgui_internal.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
+// An update replaces the files next to the launcher and starts the new ZenClient.exe (see update.hpp).
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 void ZenImAssert(const char*, const char*, int) {}
@@ -219,6 +220,13 @@ void Play(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     dl->AddTriangleFilled(ImVec2(c.x - r * 0.6f, c.y - r), ImVec2(c.x - r * 0.6f, c.y + r), ImVec2(c.x + r * 0.9f, c.y), col);
 }
 
+void Download(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
+    dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r * 0.35f), col, 2.f);
+    dl->PathLineTo(ImVec2(c.x - r * 0.55f, c.y - r * 0.15f)); dl->PathLineTo(ImVec2(c.x, c.y + r * 0.4f)); dl->PathLineTo(ImVec2(c.x + r * 0.55f, c.y - r * 0.15f));
+    dl->PathStroke(col, 0, 2.f);
+    dl->AddLine(ImVec2(c.x - r * 0.8f, c.y + r), ImVec2(c.x + r * 0.8f, c.y + r), col, 2.f);
+}
+
 // Big launch button. Returns true when clicked.
 bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, bool primary, bool enabled) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -233,6 +241,7 @@ bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, 
     float sh = pr * 2.f;
     ImVec2 a(p.x + sh, p.y + sh), b(p.x + size.x - sh, p.y + size.y - sh);
     float R = 14.f;
+    bool update = !strcmp(id, "upd");
     float al = g_alpha * (0.45f + 0.55f * en);
     if (primary) {
         for (int i = 3; i >= 1; --i)
@@ -242,7 +251,7 @@ bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, 
         ImU32 tc = OnAccent();
         ImVec2 ic(a.x + 34, (a.y + b.y) * 0.5f);
         dl->AddCircleFilled(ic, 17, Fade(RGBA(0, 0, 0, 0.14f), al), 32);
-        Play(dl, ImVec2(ic.x + 1 + ht * 2, ic.y), 7, Fade(tc, al));
+        if (update) Download(dl, ic, 7, Fade(tc, al)); else Play(dl, ImVec2(ic.x + 1 + ht * 2, ic.y), 7, Fade(tc, al));
         dl->AddText(F_Title, F_Title->FontSize, ImVec2(a.x + 64, a.y + 15), Fade(tc, al), title);
         dl->AddText(F_Small, F_Small->FontSize, ImVec2(a.x + 64, a.y + 43), Fade(tc, al * 0.75f), sub);
     } else {
@@ -250,7 +259,7 @@ bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, 
         dl->AddRect(a, b, Fade(Lerp(RGBA(255, 255, 255, 0.07f), Accent(0.55f), ht), al), R, 0, 1.2f);
         ImVec2 ic(a.x + 34, (a.y + b.y) * 0.5f);
         dl->AddCircle(ic, 16, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al), 32, 1.6f);
-        Play(dl, ImVec2(ic.x + 1, ic.y), 6, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al));
+        if (update) Download(dl, ic, 6, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al)); else Play(dl, ImVec2(ic.x + 1, ic.y), 6, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al));
         dl->AddText(F_Semi, F_Semi->FontSize, ImVec2(a.x + 64, a.y + 15), Fade(RGBA(236, 238, 242), al), title);
         dl->AddText(F_Small, F_Small->FontSize, ImVec2(a.x + 64, a.y + 37), Fade(RGBA(140, 146, 158), al), sub);
     }
@@ -268,6 +277,23 @@ bool TitleButton(const char* id, ImVec2 p, ImVec2 s, bool close) {
     if (close) Cross(dl, c0, 5.f, col, 1.6f);
     else dl->AddLine(ImVec2(c0.x - 6, c0.y), ImVec2(c0.x + 6, c0.y), col, 1.6f);
     return c;
+}
+
+// The new version takes over: it waits for this process to end and deletes the old files.
+void StartNewLauncher() {
+    std::wstring exe = g_dir + L"ZenClient.exe", cmd = L"\"" + exe + L"\" --updated " + std::to_wstring(GetCurrentProcessId()) + g_extraArgs;
+    STARTUPINFOW si{sizeof si}, own{sizeof own};
+    GetStartupInfoW(&own);
+    if (own.dwFlags & STARTF_USESHOWWINDOW) { si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = own.wShowWindow; }
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    else MessageBoxW(g_hwnd, L"Обновление установлено. Запустите ZenClient.exe ещё раз.", L"ZenClient", MB_ICONINFORMATION);
+}
+std::string UpdateProgress(const upd::Info& u) {
+    if (u.state != upd::State::Downloading) return "Устанавливаю, не закрывайте лаунчер…";
+    char b[64];
+    snprintf(b, sizeof b, "Загружено %.1f МБ…", u.bytes / 1048576.0);
+    return b;
 }
 
 // ------------------------------------------------------------------ main UI
@@ -299,6 +325,7 @@ void DrawUi() {
     g_alpha = e;
 
     // ---- title bar
+    const upd::Info u = upd::Get();
     ImVec2 lp(22, 15);
     dl->AddRectFilled(lp, ImVec2(lp.x + 124, lp.y + 26), Fade(RGBA(4, 5, 7), e), 13);
     dl->AddRect(lp, ImVec2(lp.x + 124, lp.y + 26), Fade(RGBA(255, 255, 255, 0.09f), e), 13);
@@ -306,7 +333,7 @@ void DrawUi() {
     dl->AddCircleFilled(ImVec2(lp.x + 15, lp.y + 13), 4.f + 3.f * pulse, Fade(RGBA(52, 211, 120, 0.2f), e), 20);
     dl->AddCircleFilled(ImVec2(lp.x + 15, lp.y + 13), 4.f, Fade(RGBA(52, 211, 120), e), 20);
     Tx(dl, F_Semi, ImVec2(lp.x + 27, lp.y + 4), RGBA(236, 238, 242), "ZenClient");
-    Tx(dl, F_Small, ImVec2(lp.x + 140, lp.y + 6), RGBA(110, 116, 128), "Launcher  ·  v" ZEN_VERSION);
+    Tx(dl, F_Small, ImVec2(lp.x + 140, lp.y + 6), RGBA(110, 116, 128), ("Launcher  ·  v" + u.current + (u.found ? "" : u.state == upd::State::Checking ? "  ·  проверяю обновления…" : u.state == upd::State::Latest ? "  ·  последняя версия" : "  ·  " + u.error)).c_str());
     if (TitleButton("##min", ImVec2(disp.x - 96, 12), ImVec2(38, 30), false)) ShowWindow(g_hwnd, SW_MINIMIZE);
     if (TitleButton("##close", ImVec2(disp.x - 52, 12), ImVec2(38, 30), true)) PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
 
@@ -320,24 +347,32 @@ void DrawUi() {
 
     St st = g_state.load();
     bool busy = st == St::Starting || st == St::Injecting || st == St::Running;
+    bool updating = u.state == upd::State::Downloading || u.state == upd::State::Installing || u.state == upd::State::Restart;
+    bool wait = u.state == upd::State::Checking && g_time < 6.f;     // a required update must be known before the start
     ImGui::SetCursorScreenPos(ImVec2(x0, y0 + 214));
-    if (BigButton("zen", "Запустить ZenClient", "Мод-меню · Правый Shift в игре", ImVec2(390, 72), true, !busy && g_exeOk && g_dllOk)) {
+    if (u.required) {
+        // takes the place of the start button until the update is installed
+        if (BigButton("upd", ("Обновить до " + u.version).c_str(), "Обязательное обновление ZenClient", ImVec2(390, 72), true, !busy && !updating)) upd::Install();
+    } else if (BigButton("zen", "Запустить ZenClient", wait ? "Проверяю обновления…" : "Мод-меню · Правый Shift в игре", ImVec2(390, 72), true, !busy && !updating && !wait && g_exeOk && g_dllOk)) {
         g_withZen = true; g_state = St::Starting;
         std::thread([] { Launch(true); }).detach();
     }
     ImGui::SetCursorScreenPos(ImVec2(x0, y0 + 302));
-    if (BigButton("van", "Ванильная игра", "Оригинальная Granny Legacy без мода", ImVec2(390, 62), false, !busy && g_exeOk)) {
+    if (BigButton("van", "Ванильная игра", "Оригинальная Granny Legacy без мода", ImVec2(390, 62), false, !busy && !updating && g_exeOk)) {
         g_withZen = false; g_state = St::Starting;
         std::thread([] { Launch(false); }).detach();
     }
 
     // ---- status line under the buttons
-    bool showStatus = st != St::Idle;
+    bool updFailed = u.found && u.state == upd::State::Failed && !busy;
+    bool showStatus = st != St::Idle || updFailed || updating;
     g_statusAnim = Approach(g_statusAnim, showStatus ? 1.f : 0.f, 10.f);
     if (g_statusAnim > 0.01f) {
         float sa = g_alpha; g_alpha = e * g_statusAnim;
         ImVec2 sp(x0, y0 + 384 + (1 - g_statusAnim) * 8);
-        std::string msg = GetMsg();
+        std::string msg = updFailed ? u.error : updating ? UpdateProgress(u) : GetMsg();
+        if (updFailed) st = St::Error;
+        if (updating) st = St::Starting;
         ImU32 col = st == St::Error ? RGBA(255, 104, 116) : st == St::Running ? Accent() : RGBA(200, 205, 214);
         if (st == St::Starting || st == St::Injecting) {
             for (int i = 0; i < 10; ++i) {
@@ -360,10 +395,21 @@ void DrawUi() {
     float chH = 346;
     dl->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cw, cy + chH), Fade(RGBA(16, 18, 23, 0.86f), e), 16);
     dl->AddRect(ImVec2(cx, cy), ImVec2(cx + cw, cy + chH), Fade(RGBA(255, 255, 255, 0.07f), e), 16);
-    Tx(dl, F_Small, ImVec2(cx + 20, cy + 18), RGBA(100, 106, 118), "ЧТО ВНУТРИ");
+    if (u.found) {
+        // a new version instead of the feature list
+        Tx(dl, F_Small, ImVec2(cx + 20, cy + 18), Accent(), ((u.required ? "ОБЯЗАТЕЛЬНОЕ ОБНОВЛЕНИЕ " : "ДОСТУПНО ОБНОВЛЕНИЕ ") + u.version).c_str());
+        float bottom = cy + (u.required ? 224.f : 146.f);
+        dl->PushClipRect(ImVec2(cx + 20, cy + 44), ImVec2(cx + cw - 20, bottom), true);
+        dl->AddText(F_Body, F_Body->FontSize, ImVec2(cx + 20, cy + 44), Fade(RGBA(214, 218, 226), e), u.notes.empty() ? "Новая версия ZenClient." : u.notes.c_str(), nullptr, cw - 40);
+        dl->PopClipRect();
+        if (!u.required) {
+            ImGui::SetCursorScreenPos(ImVec2(cx + 14, cy + 158));
+            if (BigButton("upd", ("Обновить до " + u.version).c_str(), "Лаунчер перезапустится сам", ImVec2(cw - 28, 62), false, !busy && !updating)) upd::Install();
+        }
+    } else Tx(dl, F_Small, ImVec2(cx + 20, cy + 18), RGBA(100, 106, 118), "ЧТО ВНУТРИ");
     const char* feats[] = {"Хитбоксы врагов и предметов", "God Mode, полёт, noclip", "Ускорение и заморозка врагов",
                            "Монеты и открытие всех предметов", "Новый интерфейс главного меню", "Темы и акцентные цвета"};
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 6 && !u.found; ++i) {
         float t = std::clamp(g_intro * 1.6f - i * 0.12f, 0.f, 1.f);
         float yy = cy + 46 + i * 30 + (1 - EaseOut(t)) * 6;
         float sa = g_alpha; g_alpha = e * t;
@@ -384,7 +430,9 @@ void DrawUi() {
     row(sy + 54, "ZenClient\\ZenClient.dll", g_dllOk);
     Tx(dl, F_Small, ImVec2(cx + 20, sy + 74), RGBA(100, 106, 118), g_wine ? "Среда: Steam Proton / Wine" : "Среда: Windows");
 
+    g_alpha = e * (1 - g_statusAnim);      // makes room for the status line
     Tx(dl, F_Small, ImVec2(x0, disp.y - 34), RGBA(90, 96, 108), "Настройки клиента: ZenClient\\config.ini   ·   Правый Shift — меню в игре");
+    g_alpha = e;
     ImGui::End();
     ImGui::PopStyleColor();
 }
@@ -411,8 +459,8 @@ void BuildFonts() {
     io.FontDefault = F_Body;
 }
 
-// Dev-only automation (only when ZenClient\dev\ exists): dev\launcher.txt = "shot <sec>" / "zen <sec>" / "vanilla <sec>".
-float g_devShotAt = -1.f, g_devLaunchAt = -1.f; int g_devLaunch = 0; bool g_devLoaded = false;
+// Dev-only automation (only when ZenClient\dev\ exists): dev\launcher.txt = "shot <sec>" / "zen <sec>" / "vanilla <sec>" / "update <sec>".
+float g_devShotAt = -1.f, g_devLaunchAt = -1.f, g_devUpdateAt = -1.f; int g_devLaunch = 0; bool g_devLoaded = false;
 void SaveShot();
 void DevTick() {
     if (!g_devLoaded) {
@@ -422,12 +470,14 @@ void DevTick() {
             char line[64]; float t;
             while (fgets(line, sizeof line, f)) {
                 if (sscanf(line, "shot %f", &t) == 1) g_devShotAt = t;
+                if (sscanf(line, "update %f", &t) == 1) g_devUpdateAt = t;
                 if (sscanf(line, "zen %f", &t) == 1) { g_devLaunchAt = t; g_devLaunch = 1; }
                 if (sscanf(line, "vanilla %f", &t) == 1) { g_devLaunchAt = t; g_devLaunch = 2; }
             }
             fclose(f);
         }
     }
+    if (g_devUpdateAt > 0 && g_time >= g_devUpdateAt) { g_devUpdateAt = -1; upd::Install(); }
     if (g_devLaunchAt > 0 && g_time >= g_devLaunchAt) {
         g_devLaunchAt = -1; bool z = g_devLaunch == 1; g_withZen = z; g_state = St::Starting;
         std::thread([z] { Launch(z); }).detach();
@@ -481,13 +531,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     int mode = 0;
+    DWORD waitPid = 0;
     for (int i = 1; argv && i < argc; ++i) {
         if (_wcsicmp(argv[i], L"--zen") == 0) mode = 1;
         else if (_wcsicmp(argv[i], L"--vanilla") == 0) mode = 2;
+        else if (_wcsicmp(argv[i], L"--updated") == 0 && i + 1 < argc) waitPid = wcstoul(argv[++i], nullptr, 10);
         else { g_extraArgs += L" \""; g_extraArgs += argv[i]; g_extraArgs += L"\""; }
     }
     if (argv) LocalFree(argv);
-    if (mode) return RunHeadless(mode == 1);
+    if (mode == 2) return RunHeadless(false);
+    upd::Recover(g_dir);
+    upd::Start(g_dir, waitPid);
+    if (mode == 1) {
+        // the window is only needed when there is a required update to install
+        for (int i = 0; i < 100 && upd::Get().state == upd::State::Checking; ++i) Sleep(50);
+        if (!upd::Get().required) return RunHeadless(true);
+    }
 
     g_exeOk = Exists(g_dir + L"Granny Legacy.exe");
     g_dllOk = Exists(g_dir + L"ZenClient\\ZenClient.dll");
@@ -531,6 +590,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
+        if (upd::Get().state == upd::State::Restart) { StartNewLauncher(); break; }
         // While the game runs the launcher stays hidden (Steam keeps tracking it) and exits with the game.
         if (g_state == St::Running) {
             if (g_hideTimer < 0) g_hideTimer = 1.6f;
@@ -558,6 +618,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (g_devShotAt > 0 && g_time >= g_devShotAt) { g_devShotAt = -1; SaveShot(); }
         g_sc->Present(1, 0);
     }
+    ShowWindow(g_hwnd, SW_HIDE);
+    while (upd::Swapping()) Sleep(20);      // closed in the middle of the replacement: let it finish
     int code = 0;
     if (g_proc) { DWORD c = 0; GetExitCodeProcess(g_proc, &c); code = (int)c; }
     ImGui_ImplDX11_Shutdown();

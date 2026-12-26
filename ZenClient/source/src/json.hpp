@@ -1,4 +1,4 @@
-// ZenClient - small JSON reader/writer shared by configs, themes and updates.
+// ZenClient - small JSON reader/writer shared by configs, themes and the launcher.
 #pragma once
 #include <string>
 #include <vector>

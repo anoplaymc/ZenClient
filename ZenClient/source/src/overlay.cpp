@@ -85,8 +85,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 return 0;
             }
         }
-        // While the startup disclaimer or a required update is shown the game gets no input at all.
-        if (ModalOpen() && IsInputMsg(m) && m != WM_SETCURSOR && !IsReleaseMsg(m)) return 0;
+        // While the startup disclaimer is shown the game gets no input at all.
+        if (g_disclaimerOpen && IsInputMsg(m) && m != WM_SETCURSOR && !IsReleaseMsg(m)) return 0;
         // Mouse input is captured whenever ZenClient UI is on screen. The keyboard is only captured while the
         // ZenClient menu is open or a text field is being edited, so game keys (e.g. Escape = back in the
         // main menu) keep working under the custom interface.
@@ -259,7 +259,7 @@ void Render(IDXGISwapChain* sc) {
     bool focused = pid == GetCurrentProcessId();
     bool rs = menuVk == VK_RSHIFT ? (g_rshiftMsg || (focused && (GetAsyncKeyState(VK_RSHIFT) & 0x8000)))
                                   : (focused && (GetAsyncKeyState(menuVk) & 0x8000));
-    if (rs && !g_prevRShift && g_ready && !ModalOpen()) UiSetMenuOpen(!g_menuOpen);
+    if (rs && !g_prevRShift && g_ready && !g_disclaimerOpen) UiSetMenuOpen(!g_menuOpen);
     g_prevRShift = rs;
 
     LARGE_INTEGER now; QueryPerformanceCounter(&now);

@@ -24,9 +24,9 @@ foreach ($f in 'imgui', 'imgui_draw', 'imgui_tables', 'imgui_widgets') { $units 
 foreach ($f in 'imgui_impl_win32', 'imgui_impl_dx11') { $units += , @("$ImGui\backends\$f.cpp", "$f.o", 'g++', "-O2 -std=c++20 $cfg", $false) }
 foreach ($f in 'buffer', 'hook', 'trampoline', 'hde\hde64') { $units += , @("$MinHook\src\$f.c", "mh_$(Split-Path $f -Leaf).o", 'gcc', "-O2 -I`"$MinHook\include`"", $false) }
 foreach ($f in Get-ChildItem "$src\*.cpp") { $units += , @($f.FullName, "$($f.BaseName).o", 'g++', $own, $true) }
-$units += , @("$PSScriptRoot\launcher\launcher.cpp", 'exe_launcher.o', 'g++', "-O2 -std=c++20 -municode $cfg", $true)
+foreach ($f in 'launcher', 'update') { $units += , @("$PSScriptRoot\launcher\$f.cpp", "exe_$f.o", 'g++', "-O2 -std=c++20 -municode $cfg -Wall -Wno-unused-function -Wno-missing-field-initializers", $true) }
 
-$hdr = (Get-ChildItem "$src\*" -Include *.hpp, *.h, *.inl | Measure-Object LastWriteTime -Maximum).Maximum
+$hdr = (Get-ChildItem "$src\*", "$PSScriptRoot\launcher\*" -Include *.hpp, *.h, *.inl | Measure-Object LastWriteTime -Maximum).Maximum
 $run = New-Object Collections.ArrayList
 $failed = 0
 function Wait-One {
@@ -63,11 +63,11 @@ while ($run.Count) { Wait-One }
 if ($failed) { Write-Output "$failed file(s) failed"; exit 1 }
 if ($NoLink) { exit 0 }
 
-$libs = '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldwmapi', '-limm32', '-lgdi32', '-lcomdlg32', '-lshell32', '-lwinhttp', '-lbcrypt', '-luser32', '-lkernel32'
-$dll = $units | Where-Object { $_[1] -ne 'exe_launcher.o' } | ForEach-Object { Join-Path $Obj $_[1] }
+$libs = '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldwmapi', '-limm32', '-lgdi32', '-lcomdlg32', '-lshell32', '-lwinhttp', '-luser32', '-lkernel32'
+$dll = $units | Where-Object { $_[1] -notlike 'exe_*' } | ForEach-Object { Join-Path $Obj $_[1] }
 & g++ -shared -static -s -o $OutDll @dll @libs '-Wl,--subsystem,windows'
 if ($LASTEXITCODE) { exit 1 }
-$exe = 'imgui', 'imgui_draw', 'imgui_tables', 'imgui_widgets', 'imgui_impl_win32', 'imgui_impl_dx11', 'exe_launcher' | ForEach-Object { Join-Path $Obj "$_.o" }
+$exe = 'imgui', 'imgui_draw', 'imgui_tables', 'imgui_widgets', 'imgui_impl_win32', 'imgui_impl_dx11', 'exe_launcher', 'exe_update' | ForEach-Object { Join-Path $Obj "$_.o" }
 & g++ -municode -mwindows -static -s -o $OutExe @exe @libs
 if ($LASTEXITCODE) { exit 1 }
 Get-Item $OutDll, $OutExe | ForEach-Object { Write-Output "OK $($_.FullName) $($_.Length)" }

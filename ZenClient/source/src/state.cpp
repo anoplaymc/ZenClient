@@ -19,7 +19,6 @@ std::atomic<bool> g_ready{false};
 std::atomic<bool> g_splashSkipped{false};
 std::atomic<bool> g_overlayReady{false};
 std::atomic<bool> g_disclaimerOpen{true};
-std::atomic<bool> g_updateGate{false};
 std::atomic<unsigned long long> g_escPassUntil{0};
 std::atomic<bool> g_escBackRequest{false};
 std::atomic<int> g_shotRequest{0};

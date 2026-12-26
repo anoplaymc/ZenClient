@@ -277,7 +277,7 @@ void RestoreUnlocks() {
 // ---------------------------------------------------------------- cursor
 void UpdateCursor() {
     bool open = g_menuOpen.load();
-    bool needOverride = open || ModalOpen() || (g_cfg.customUi && g_inMenu);
+    bool needOverride = open || g_disclaimerOpen || (g_cfg.customUi && g_inMenu);
     if (needOverride && o_SetLockState) {
         o_SetLockState(0);
         o_SetVisible(true);
@@ -1228,7 +1228,7 @@ void hk_MainMenuUpdate(Il2CppObject* self, const MethodInfo* mi) {
 }
 void hk_MobileFPSUpdate(Il2CppObject* self, const MethodInfo* mi) {
     MainTick();
-    if (g_menuOpen || ModalOpen()) return;  // freeze look/move while the ZenClient menu is open
+    if (g_menuOpen || g_disclaimerOpen) return;  // freeze look/move while the ZenClient menu is open
     Il2CppObject* tr = U::TransformOf(self);
     V3 p0 = U::Pos(tr);
     g_fpsInUpdate = self;

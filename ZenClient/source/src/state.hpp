@@ -11,7 +11,7 @@ enum CuiColorSlot { CC_Button = 0, CC_Button2, CC_Text, CC_Border, CC_Title, CC_
                     CC_Toggle, CC_Slider, CC_Primary, CC_PrimaryText, CC_Hint, CC_Shadow, CC_Count };
 enum ItemCat { IT_Key = 0, IT_Tool, IT_Weapon, IT_Part, IT_Other, IT_Count };
 enum ToastKind { TK_Info = 0, TK_Success, TK_Warning, TK_Error, TK_Count };
-enum ToastCat { TC_General = 0, TC_Configs, TC_Themes, TC_Game, TC_Updates, TC_Count };
+enum ToastCat { TC_General = 0, TC_Configs, TC_Themes, TC_Game, TC_Count };
 
 struct Config {
     // Client
@@ -243,8 +243,6 @@ extern std::atomic<bool> g_ready;       // il2cpp + hooks ready
 extern std::atomic<bool> g_splashSkipped;
 extern std::atomic<bool> g_overlayReady;
 extern std::atomic<bool> g_disclaimerOpen;
-extern std::atomic<bool> g_updateGate;          // a required update is on screen
-inline bool ModalOpen() { return g_disclaimerOpen || g_updateGate; }   // the game gets no input
 extern std::atomic<unsigned long long> g_escPassUntil;  // GetTickCount64 deadline: an Escape sent by the custom UI reaches the game
 extern std::atomic<bool> g_escBackRequest;   // real Escape pressed under the custom UI -> UI goes back   // startup disclaimer is on screen
 extern std::atomic<int> g_shotRequest;  // dev: screenshot request counter

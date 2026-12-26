@@ -2,7 +2,7 @@
 //   ui_test.exe shots <dir>   pictures of every tab and menu look       ui_test.exe click    presses real widgets, checks results
 //   ui_test.exe fuzz <seed>   random clicks, keys and sizes              ui_test.exe perf     time and allocations per frame
 //   ui_test.exe same <dir>    raw frames that must match another build   ui_test.exe diff <dir a> <dir b>
-// The working folder is used as ZenClient's folder (fonts\, maps\, configs\ ...); use a copy, never the real one.
+// The working folder is used as ZenClient's folder (fonts\, configs\ ...); use a copy, never the real one.
 // UI_SRC = path of ui.cpp; ZEN_BASE = the source is ZenClient 1.0.
 #include <windows.h>
 #include <commdlg.h>
@@ -35,15 +35,6 @@ static ID3D11DeviceContext* g_ctx;
 #ifndef ZEN_BASE
 int NpcTypeCount() { return 15; }
 const char* NpcTypeName(int i) { static const char* n[] = {"Гренни", "Дед", "Слендрина", "Паучиха", "Паук", "Крыса", "Робот", "Ворона", "Лепрекон", "Снеговик", "Призрак Гренни", "Кролик", "Гоблин", "Санни", "Скелет"}; return n[i]; }
-// the "server" of the updater: nothing of the test may reach the network
-static std::string g_upJson; static bool g_upBroken = false;
-static bool FakeFetch(const std::string& url, uint64_t, const std::function<void(uint64_t)>& got, std::string& out, int& status) {
-    bool json = url.find("update.json") != std::string::npos;
-    status = 200; out = json ? g_upJson : "new file";
-    if (out.empty() || (g_upBroken && !json)) { status = 0; return false; }
-    if (got) got(out.size());
-    return true;
-}
 #endif
 static int g_presses = 0;
 void ActionGiveCoins(double, bool) {}
@@ -204,11 +195,6 @@ static void Type(ImGuiID id, const char* t) {
     Frame(3);
 }
 static void Tab(int t) { g_cfg.tab = t; Frame(20); }
-static void Release(const char* ver, const char* min) {
-    g_upJson = std::string("{\"version\":\"") + ver + "\",\"min_version\":\"" + min + "\",\"notes\":\"Новые темы, радар и инфопанель.\\nИсправлено сохранение настроек при закрытии игры.\",\"files\":[{\"path\":\"ZenClient/README.txt\",\"size\":8,\"sha256\":\"" + Sha256Hex("new file") + "\"}]}";
-}
-static UpState WaitUp() { for (int i = 0; i < 400; ++i) { Frame(1); UpState s = UpdateGet().state; if (s != UpState::Checking && s != UpState::Downloading) { Frame(20); return s; } Sleep(2); } return UpState::Checking; }
-static void Gate(const char* id) { ImGuiWindow* w = Win("##updgate"); Press(In(In(w ? w->ID : 0, id), "##b")); }
 static std::string Now() { return ConfigToJson(""); }
 static bool Shown(const char* part) { for (auto& t : g_toastLog) if (t.text.find(part) != std::string::npos) return true; return false; }
 
@@ -268,7 +254,7 @@ static void Clicks() {
     ImGui::SetClipboardText("не json"); Btn("paste"); CHECK(Now() == before && g_toastLog.back().kind == TK_Error);
     Btn("copyj"); std::string clip = ImGui::GetClipboardText(); ConfigData cd; std::string err; CHECK(ConfigParse(clip, cd, &err));
     // ---- notifications
-    Tab(8); g_toasts.clear();
+    Tab(7); g_toasts.clear();
     size_t log = g_toastLog.size();
     Btn("te3"); CHECK(g_toastLog.size() == log + 1 && g_toasts.size() == 1 && g_toasts[0].kind == TK_Error);
     Row("tm0"); CHECK(g_cfg.toastMute == 1); Btn("te0"); CHECK(g_toasts.size() == 1 && g_toastLog.size() == log + 2); Row("tm0"); CHECK(g_cfg.toastMute == 0);
@@ -277,20 +263,6 @@ static void Clicks() {
     for (int i = 0; i < 150; ++i) Toast("много");
     CHECK(g_toastLog.size() == 100);
     Btn("thclr"); CHECK(g_toastLog.empty());
-    // ---- updates: nothing published, optional, required, failed, installed
-    Tab(7); size_t n0 = g_toastLog.size();
-    Btn("updcheck"); CHECK(WaitUp() == UpState::Failed && !UpdateGet().found && !g_updateGate && g_toastLog.size() == n0);
-    Release("9.0", "1.0"); Btn("updcheck"); CHECK(WaitUp() == UpState::Available); CHECK(Shown("Доступно обновление 9.0") && !g_updateGate);
-    Frame(60); CHECK(UpdateGet().state == UpState::Available);
-    g_upBroken = true; Btn("updget"); CHECK(WaitUp() == UpState::Failed && UpdateGet().found && !g_updateGate);
-    Release("9.1", "9.1"); Btn("updcheck"); CHECK(WaitUp() == UpState::Failed); CHECK(g_updateGate && !g_open && UiWantsInput() && !UiCustomActive());
-    FakeGame(); Frame(5); CHECK(!g_updateGate);              // never in the middle of a run
-    FakeMenu(); Frame(20); CHECK(g_updateGate);
-    Gate("gateskip"); Frame(30); CHECK(!g_updateGate); UiSetMenuOpen(true); Frame(20); CHECK(!UiCustomActive());
-    g_gateSkipped = false; Frame(20); CHECK(g_updateGate);
-    g_upBroken = false; Gate("gateretry"); CHECK(WaitUp() == UpState::Ready); CHECK(g_updateGate);
-    std::string rd; ReadFileU8(g_baseDir + "README.txt", rd); CHECK(rd == "new file");
-    g_gateSkipped = true; Frame(60); UiSetMenuOpen(true); Frame(20);
     // ---- clean screen hides everything but the menu
     Tab(5); g_cfg.hudOn = g_cfg.radarOn = g_cfg.hitboxes = true; FakeGame(); UiSetMenuOpen(false); Frame(120);
     CHECK(ImGui::GetForegroundDrawList()->VtxBuffer.Size > 100);
@@ -346,13 +318,7 @@ static void Shots(const std::string& dir) {
     Fresh(); g_cfg.watermark = false; ThemeSave("Моя зелёная", nullptr); tall("t", 4, 1900);
     ProfileSave("Стелс", nullptr); g_cfg.accent[0] = 0.9f; g_cfg.god = true; ProfileSave("Весёлый", nullptr); ProfileDescribe("Стелс", "Невидимость и тихие шаги", nullptr);
     g_cfgSel = "Стелс"; tall("cf", 6, 1900); flush("tab_theme_configs");
-    Fresh(); g_cfg.watermark = false; g_cfg.toastColOn = true; Toast("Доступно обновление 1.3", TK_Info, TC_Updates); Toast("Не удалось прочитать файл", TK_Error, TC_Configs); g_toasts.clear(); tall("n", 8, 1500);
-    Release("9.0", "1.0"); UpdateCheck(); WaitUp(); g_toasts.clear(); tall("m", 7, 1500); flush("tab_notify_updates");
-    g_w = 1920; g_h = 1080; UiOnResize(g_w, g_h); UiSetMenuOpen(false); Fresh(); g_cfg.customUi = true; FakeMenu(); g_updReminded = false; Frame(80);
-    { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
-    g_upBroken = true; Release("9.0", "9.0"); UpdateCheck(); WaitUp(); Frame(60); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
-    g_upBroken = false; UpdateInstall(); WaitUp(); Frame(60); { Image i; Frame(1, &i); tabs.push_back(std::move(i)); }
-    SavePng(Grid(tabs, 3, 1), dir + "\\updates.png"); tabs.clear(); g_gateSkipped = true; Frame(60);
+    Fresh(); g_cfg.watermark = false; g_cfg.toastColOn = true; Toast("Тема применена", TK_Info, TC_Themes); Toast("Не удалось прочитать файл", TK_Error, TC_Configs); g_toasts.clear(); tall("n", 7, 1500); flush("tab_notify");
     for (int s = 0; s < 9; ++s) { Fresh(); g_cfg.watermark = false; g_cfg.cuiSubTab = s; g_cfg.cuiBg = 4; g_cfg.cuiPattern = 1; tall("i", 3, 1250); if (s % 3 == 2) flush("tab_interface_" + std::to_string(s / 3)); }
     // the usual window at several resolutions, a theme being previewed
     static const ImVec2 sz[] = {{1280, 720}, {1366, 768}, {800, 600}, {1920, 1080}};
@@ -401,7 +367,7 @@ static void Perf() {
 #endif
     Fresh(); FakeMenu(true); g_cfg.customUi = true; run("custom main menu");
     UiSetMenuOpen(true);
-    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab updates", "tab notifications"};
+    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications"};
     for (int i = 0; i < kTabCount; ++i) { g_cfg.tab = i; run(n[i]); }
 }
 
@@ -430,9 +396,6 @@ int main(int argc, char** argv) {
     char cwd[MAX_PATH]; GetCurrentDirectoryA(MAX_PATH, cwd);
     g_baseDir = std::string(cwd) + "\\";
     g_disclaimerOpen = false; g_ready = true;
-#ifndef ZEN_BASE
-    g_updateFetch = FakeFetch;
-#endif
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     static std::string clip;               // the real clipboard is not touched
