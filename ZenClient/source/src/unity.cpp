@@ -25,6 +25,8 @@ Il2CppObject* (*f_GetGameObject)(Il2CppObject*, const MethodInfo*);
 Il2CppObject* (*f_GetComponent)(Il2CppObject*, Il2CppObject*, const MethodInfo*);
 int (*f_GetLayer)(Il2CppObject*, const MethodInfo*);
 bool (*f_ActiveInHierarchy)(Il2CppObject*, const MethodInfo*);
+bool (*f_ActiveSelf)(Il2CppObject*, const MethodInfo*);
+void (*f_SetActive)(Il2CppObject*, bool, const MethodInfo*);
 V3 (*f_GetPosition)(Il2CppObject*, const MethodInfo*);
 void (*f_SetPosition)(Il2CppObject*, V3, const MethodInfo*);
 V3 (*f_GetForward)(Il2CppObject*, const MethodInfo*);
@@ -150,6 +152,8 @@ bool Init() {
     }
     R(f_GetLayer, C.GameObject, "get_layer", 0);
     R(f_ActiveInHierarchy, C.GameObject, "get_activeInHierarchy", 0);
+    R(f_ActiveSelf, C.GameObject, "get_activeSelf", 0);
+    R(f_SetActive, C.GameObject, "SetActive", 1);
     R(f_GetPosition, C.Transform, "get_position", 0);
     R(f_SetPosition, C.Transform, "set_position", 1);
     R(f_GetForward, C.Transform, "get_forward", 0);
@@ -239,6 +243,8 @@ Il2CppArray* ComponentsIn(Il2CppObject* go, void* k, bool recursive, bool includ
 }
 int Layer(Il2CppObject* go) { return il2::Alive(go) ? f_GetLayer(go, nullptr) : -1; }
 bool ActiveInHierarchy(Il2CppObject* go) { return il2::Alive(go) && f_ActiveInHierarchy(go, nullptr); }
+bool ActiveSelf(Il2CppObject* go) { return il2::Alive(go) && f_ActiveSelf && f_ActiveSelf(go, nullptr); }
+void SetActive(Il2CppObject* go, bool on) { if (il2::Alive(go) && f_SetActive) f_SetActive(go, on, nullptr); }
 
 V3 Pos(Il2CppObject* t) { return il2::Alive(t) ? f_GetPosition(t, nullptr) : V3{0, 0, 0}; }
 void SetPos(Il2CppObject* t, V3 p) { if (il2::Alive(t)) f_SetPosition(t, p, nullptr); }

@@ -294,6 +294,23 @@ Entry g_entries[] = {
     {"menu_desc", 'b', &g_cfg.menuDesc},
     {"menu_icons", 'b', &g_cfg.menuIcons},
     {"menu_glow", 'b', &g_cfg.menuGlow},
+    {"menu_style", 'i', &g_cfg.menuStyle, 0, 3},
+    {"menu_col_w", 'f', &g_cfg.menuColW, 280.f, 560.f},
+    {"menu_fold", 'i', &g_cfg.menuFold, 0, 1023},
+    {"menu_decor", 'i', &g_cfg.menuDecor, 0, 5},
+    {"menu_decor_k", 'f', &g_cfg.menuDecorK, 0.2f, 2.f},
+    // PvP
+    {"pvp_level", 'i', &g_cfg.pvpLevel, 0, 5},
+    {"pvp_rounds", 'i', &g_cfg.pvpRounds, 1, 20},
+    {"pvp_hp_mine", 'f', &g_cfg.pvpHpMine, 20.f, 500.f},
+    {"pvp_hp_his", 'f', &g_cfg.pvpHpHis, 20.f, 1000.f},
+    {"pvp_dmg_mine", 'f', &g_cfg.pvpDmgMine, 5.f, 300.f},
+    {"pvp_dmg_his", 'f', &g_cfg.pvpDmgHis, 5.f, 200.f},
+    {"pvp_respawn", 'f', &g_cfg.pvpRespawn, 1.f, 30.f},
+    {"pvp_hunt", 'b', &g_cfg.pvpHunt},
+    {"pvp_grab", 'b', &g_cfg.pvpGrab},
+    {"pvp_heal", 'b', &g_cfg.pvpHeal},
+    {"pvp_fx", 'b', &g_cfg.pvpFx},
     // hitboxes
     {"esp_npc_mask", 'i', &g_cfg.espNpcMask},
     {"esp_npc_dist", 'f', &g_cfg.espNpcDist, 5.f, 300.f},
@@ -378,7 +395,7 @@ static void ConfigSanitize(Config& c) {
     if (!(c.animSpeed >= 0.25f && c.animSpeed <= 3.f)) c.animSpeed = 1.f;
     if (!(c.fbStrength >= 0.1f && c.fbStrength <= 3.f)) c.fbStrength = 1.f;
     for (float& x : c.accent) if (!(x >= 0 && x <= 1)) x = 0.5f;
-    if (c.tab < 0 || c.tab > 8) c.tab = 0;
+    if (c.tab < 0 || c.tab > 9) c.tab = 0;
     for (auto& e : g_entries) {
         if (!(e.lo < e.hi)) continue;
         if (e.type == 'f') { float& v = *static_cast<float*>(In(c, e)); v = v == v ? std::clamp(v, e.lo, e.hi) : e.lo; }
@@ -756,11 +773,14 @@ static std::string SettingLabel(const std::string& key) {
         {"hud_on", "Информационная панель"}, {"radar_on", "Радар"}, {"accent", "Акцентный цвет"}};
     if (auto it = exact.find(key); it != exact.end()) return it->second;
     static const std::pair<const char*, const char*> prefix[] = {{"cui_", "Интерфейс"}, {"accent_", "Акцент"}, {"menu_", "Меню"}, {"wm_", "Водяной знак"},
-        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}};
+        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "PvP"}};
     static const std::map<std::string, const char*> names = {
         {"menu_w", "ширина"}, {"menu_h", "высота"}, {"menu_side", "ширина боковой панели"}, {"menu_radius", "скругление"}, {"menu_dim", "затемнение игры"},
         {"menu_bg", "цвет фона"}, {"menu_anim", "анимация открытия"}, {"menu_status", "статус игры"}, {"menu_desc", "описания"}, {"menu_icons", "значки вкладок"},
-        {"menu_glow", "линия сверху"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
+        {"menu_glow", "линия сверху"}, {"menu_style", "вид"}, {"menu_col_w", "ширина колонок"}, {"menu_fold", "свёрнутые колонки"},
+        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"pvp_level", "уровень деда"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
+        {"pvp_hp_his", "здоровье деда"}, {"pvp_dmg_mine", "ваш урон"}, {"pvp_dmg_his", "урон деда"}, {"pvp_respawn", "возвращение деда"}, {"pvp_hunt", "дед ищет вас"},
+        {"pvp_grab", "захват вблизи"}, {"pvp_heal", "лечение за раунд"}, {"pvp_fx", "эффекты попаданий"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
         {"wm_status", "статус"}, {"wm_dot", "индикатор"}, {"wm_day", "день"}, {"wm_text", "текст"}, {"wm_scale", "размер"}, {"wm_alpha", "непрозрачность"},
         {"wm_frame", "время кадра"}, {"wm_graph", "график"}, {"wm_border", "рамка"}, {"wm_text_accent", "название акцентом"}, {"wm_bg", "цвет фона"},
         {"wm_off_x", "сдвиг по горизонтали"}, {"wm_off_y", "сдвиг по вертикали"}, {"esp_box", "тип рамки"}, {"esp_npc", "цвет NPC"},
@@ -1093,7 +1113,8 @@ static bool NotInTheme(const char* k) {
     static const char* skip[] = {"cui_subtab", "cui_layout", "cui_panel_w", "cui_off_x", "cui_off_y", "cui_columns", "cui_sub_mode", "cui_popup_outside",
                                  "cui_popup_primary_in", "cui_auto_more", "cui_more_label", "cui_title1", "cui_title2", "cui_tag_text", "cui_coins",
                                  "cui_pause", "cui_pause_title", "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
-                                 "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status"};
+                                 "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status",
+                                 "menu_style", "menu_col_w", "menu_fold"};
     for (auto s : skip) if (!strcmp(k, s)) return true;
     static const char* pre[] = {"cui_", "accent_", "menu_", "wm_bg_", "wm_style", "wm_border", "toast_anim", "toast_style", "toast_alpha"};
     for (auto p : pre) if (!strncmp(k, p, strlen(p))) return false;
@@ -1101,7 +1122,7 @@ static bool NotInTheme(const char* k) {
 }
 static void CopyTheme(Config& dst, const Config& src) { for (auto& e : g_entries) if (!NotInTheme(e.key)) CopyEntry(dst, src, e); }
 
-static const char* kThemes[] = {"Midnight", "AMOLED", "Cyberpunk", "Glass", "Minimal", "Neon", "Classic"};
+static const char* kThemes[] = {"Midnight", "AMOLED", "Cyberpunk", "Glass", "Minimal", "Neon", "Classic", "Новый год", "Хэллоуин", "Сакура", "Матрица", "Космос"};
 int ThemeBuiltinCount() { return (int)std::size(kThemes); }
 const char* ThemeBuiltinName(int i) { return i >= 0 && i < ThemeBuiltinCount() ? kThemes[i] : ""; }
 
@@ -1141,6 +1162,30 @@ bool ThemeBuiltinConfig(int i, Config& out) {
         set(c.accent, 0.25f, 1.f, 0.72f); set(c.menuBg, 0.025f, 0.03f, 0.05f); set(c.cuiPanelCol, 0.02f, 0.025f, 0.05f);
         c.cuiBg = 5; c.cuiBtnStyle = 7; c.cuiPrimaryStyle = 3; c.cuiPulse = true; c.cuiGlowK = 1.8f; c.cuiGlow = 0.16f; c.cuiRadius = 18; c.cuiBorderW = 1.5f;
         c.cuiPageAnim = 5; c.cuiHoverAnim = 1; c.cuiPopupAnim = 2; c.toastAnim = 2; col(CC_Title2, 1.f, 0.30f, 0.85f); col(CC_Slider, 1.f, 0.30f, 0.85f);
+        break;
+    case 7:  // New Year
+        set(c.accent, 0.93f, 0.27f, 0.30f); set(c.menuBg, 0.045f, 0.075f, 0.11f); set(c.cuiPanelCol, 0.03f, 0.07f, 0.11f); set(c.cuiPanelCol2, 0.16f, 0.03f, 0.06f);
+        c.menuDecor = 1; c.menuRadius = 20; c.cuiBg = 4; c.cuiGradAngle = 160; c.cuiPattern = 1; c.cuiPatternA = 0.10f; c.cuiRadius = 16; c.cuiPrimaryStyle = 1;
+        col(CC_Title2, 0.95f, 0.30f, 0.32f); col(CC_Tag, 0.35f, 0.85f, 0.55f); col(CC_Toggle, 0.30f, 0.78f, 0.48f); set(c.wmBgCol, 0.04f, 0.08f, 0.12f);
+        break;
+    case 8:  // Halloween
+        set(c.accent, 1.f, 0.50f, 0.10f); set(c.menuBg, 0.055f, 0.035f, 0.075f); set(c.cuiPanelCol, 0.05f, 0.03f, 0.07f); set(c.cuiPanelCol2, 0.16f, 0.06f, 0.02f);
+        c.menuDecor = 2; c.menuRadius = 8; c.cuiBg = 4; c.cuiGradAngle = 10; c.cuiVignette = 0.5f; c.cuiRadius = 6; c.cuiGlowK = 1.4f; set(c.wmBgCol, 0.05f, 0.03f, 0.07f);
+        col(CC_Title2, 1.f, 0.50f, 0.10f); col(CC_Tag, 0.62f, 0.40f, 0.95f);
+        break;
+    case 9:  // Sakura
+        set(c.accent, 1.f, 0.60f, 0.74f); set(c.menuBg, 0.10f, 0.065f, 0.09f); set(c.cuiPanelCol, 0.10f, 0.06f, 0.09f); set(c.cuiPanelCol2, 0.20f, 0.10f, 0.17f);
+        c.menuDecor = 3; c.menuRadius = 26; c.cuiBg = 4; c.cuiGradAngle = 30; c.cuiRadius = 22; c.cuiBtnStyle = 5; c.cuiPrimaryStyle = 1; c.cuiPageAnim = 1;
+        set(c.wmBgCol, 0.10f, 0.06f, 0.09f);
+        break;
+    case 10: // Matrix
+        set(c.accent, 0.20f, 1.f, 0.35f); set(c.menuBg, 0.f, 0.03f, 0.01f); set(c.cuiPanelCol, 0.f, 0.03f, 0.01f); set(c.wmBgCol, 0.f, 0.03f, 0.01f);
+        c.menuDecor = 4; c.menuRadius = 2; c.cuiBg = 1; c.cuiPattern = 2; c.cuiPatternA = 0.05f; c.cuiRadius = 0; c.cuiPopupR = 2; c.cuiBtnStyle = 2; c.cuiPrimaryStyle = 2; c.wmStyle = 1;
+        col(CC_Text, 0.72f, 1.f, 0.78f); col(CC_Title, 0.80f, 1.f, 0.85f);
+        break;
+    case 11: // Space
+        set(c.accent, 0.60f, 0.50f, 1.f); set(c.menuBg, 0.02f, 0.02f, 0.055f); set(c.cuiPanelCol, 0.02f, 0.02f, 0.06f); set(c.wmBgCol, 0.02f, 0.02f, 0.055f);
+        c.menuDecor = 5; c.menuRadius = 18; c.cuiBg = 5; c.cuiRadius = 16; c.cuiGlowK = 1.3f; c.cuiPrimaryStyle = 1; col(CC_Title2, 0.45f, 0.80f, 1.f);
         break;
     default: break;
     }

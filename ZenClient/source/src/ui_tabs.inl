@@ -51,11 +51,13 @@ float TakeEdge(int edge, float h, float dispH, float extra = 0.f) {
     return top ? at : dispH - at - h;
 }
 
+// The full-screen looks of the menu have buttons where the panel and the radar are.
+bool MenuCovers() { return g_open && (g_cfg.menuStyle == 1 || g_cfg.menuStyle == 3); }
 void DrawHud(ImDrawList* dl, ImVec2 disp) {
     const Config& c = g_cfg;
     static float anim = 0.f;
     GameInfo g = ReadGameInfo();
-    anim = Approach(anim, c.hudOn && !c.cleanScreen && (g.inGame || g_open) ? 1.f : 0.f, 10.f);
+    anim = Approach(anim, c.hudOn && !c.cleanScreen && !MenuCovers() && (g.inGame || g_open) ? 1.f : 0.f, 10.f);
     if (anim <= 0.002f) return;
     struct Row { std::string k, v; ImU32 col; };
     std::vector<Row> rows;
@@ -129,7 +131,7 @@ void DrawRadar(ImDrawList* dl, ImVec2 disp) {
     bool inGame;
     static std::vector<RadarDot> dots;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame && !g_snap.inPause; dots = g_snap.radar; }
-    anim = Approach(anim, c.radarOn && !c.cleanScreen && (inGame || g_open) ? 1.f : 0.f, 10.f);
+    anim = Approach(anim, c.radarOn && !c.cleanScreen && !MenuCovers() && (inGame || g_open) ? 1.f : 0.f, 10.f);
     if (anim <= 0.002f) return;
     float e = EaseOut(anim), R = c.radarSize * S * 0.5f, y = TakeEdge(CornerEdge(c.radarPos), R * 2, disp.y);
     bool left = c.radarPos == 0 || c.radarPos == 2;
@@ -545,7 +547,7 @@ void TabConfigs() {
         Card(dl, p, ImVec2(p.x + w, p.y + h));
         dl->AddRectFilledMultiColor(ImVec2(p.x + 4 * S, p.y + 1), ImVec2(p.x + w * 0.6f, p.y + h - 1), A(Accent(0.10f)), A(Accent(0.f)), A(Accent(0.f)), A(Accent(0.05f)));
         DrawIcon(dl, IC_FOLDER, ImVec2(p.x + 30 * S, p.y + h * 0.5f), 11 * S, A(activeExists ? Accent() : C_FAINT));
-        float tw = w - 54 * S - 150 * S;
+        float tw = w - 54 * S - (activeExists ? 150 : 14) * S;
         TextFit(dl, F_Title, ImVec2(p.x + 54 * S, p.y + 11 * S), activeExists ? C_TEXT : C_DIM, activeExists ? active : "Не выбран", tw);
         TextFit(dl, F_Small, ImVec2(p.x + 54 * S, p.y + 38 * S), C_DIM, activeExists ? "Изменения не попадут в файл, пока не нажмёте «Сохранить»" : "Настройки хранятся только в config.ini", tw);
         if (activeExists) {
@@ -595,7 +597,8 @@ void TabConfigs() {
         dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.08f)), 12 * S);
         const char* t = "Пока пусто — сохраните текущие настройки или импортируйте JSON";
         ImVec2 ts = TextSize(F_Body, t);
-        Text(dl, F_Body, ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), C_DIM, t);
+        if (ts.x < w - 16 * S) Text(dl, F_Body, ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), C_DIM, t);
+        else TextWrapped(dl, F_Small, ImVec2(p.x + 14 * S, p.y + (h - WrappedHeight(F_Small, t, w - 28 * S)) * 0.5f), C_DIM, t, w - 28 * S);
         ImGui::Dummy(ImVec2(w, h + 6 * S));
     }
     static char renameBuf[64] = "", descBuf[256] = "";
@@ -822,7 +825,7 @@ void TabNotify() {
 }
 
 // ================================================================== key binds tab
-const int kTabKeys = 8;
+const int kTabKeys = 8, kTabPvp = 9;
 int g_bindCapture = -1;                 // the action that waits for a key
 int g_bindSure = -1; float g_bindSureT = 0.f;
 
@@ -841,17 +844,21 @@ void BindRow(int act) {
     std::string desc = wait ? "Нажмите клавишу или кнопку мыши. Esc — отмена" : GameUsesKey(vk) ? "Занята и в самой игре: сработают обе" : bi.desc ? bi.desc : "";
     float w = ImGui::GetContentRegionAvail().x, h = desc.empty() ? 46 * S : 56 * S, pad = 14 * S, bw = 150 * S, xw = 34 * S, bh = 32 * S;
     ImVec2 p = ImGui::GetCursorScreenPos();
+    float tw = w - pad * 2 - bw - xw - 14 * S, by = p.y + (h - bh) * 0.5f, ty = p.y + (h - F_Semi->FontSize) * 0.5f;
+    if (w < 420 * S) {                      // narrow column: the button goes under the name
+        by = p.y + h - 6 * S; ty = p.y + 13 * S;
+        h += bh + 4 * S; tw = w - pad * 2; bw = w - 22 * S - xw;
+    }
     Card(dl, p, ImVec2(p.x + w, p.y + h), 0.f, wait, 11.f);
-    float tw = w - pad * 2 - bw - xw - 14 * S;
-    TextFit(dl, F_Semi, ImVec2(p.x + pad, desc.empty() ? p.y + (h - F_Semi->FontSize) * 0.5f : p.y + 10 * S), C_TEXT, bi.name, tw);
+    TextFit(dl, F_Semi, ImVec2(p.x + pad, desc.empty() ? ty : p.y + 10 * S), C_TEXT, bi.name, tw);
     if (!desc.empty()) TextFit(dl, F_Small, ImVec2(p.x + pad, p.y + 31 * S), wait ? Accent() : GameUsesKey(vk) ? RGBA(255, 190, 90) : C_DIM, desc, tw);
     char id[8];
     snprintf(id, sizeof id, "bk%d", act);
-    ImGui::SetCursorScreenPos(ImVec2(p.x + w - 8 * S - xw - 6 * S - bw, p.y + (h - bh) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(p.x + w - 8 * S - xw - 6 * S - bw, by));
     if (Button(id, wait ? "Нажмите…" : vk ? KeyName(vk).c_str() : "Назначить", ImVec2(bw, bh), wait || vk, F_Body)) g_bindCapture = wait ? -1 : act;
     if (vk) {
         snprintf(id, sizeof id, "bx%d", act);
-        ImVec2 xp(p.x + w - 8 * S - xw, p.y + (h - bh) * 0.5f);
+        ImVec2 xp(p.x + w - 8 * S - xw, by);
         ImGui::SetCursorScreenPos(xp);
         if (Button(id, "", ImVec2(xw, bh), false)) { g_cfg.binds[act] = 0; g_bindCapture = -1; ConfigMarkDirty(); }
         DrawIcon(dl, IC_CROSS, ImVec2(xp.x + xw * 0.5f, xp.y + bh * 0.5f), 9 * S, A(C_DIM));

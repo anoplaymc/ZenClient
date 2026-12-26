@@ -7,6 +7,9 @@ bool SegRow(const char* id, const char* title, int* v, std::initializer_list<con
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x, pad = 12 * S;
     int n = (int)opts.size(), rows = n > 6 ? 2 : 1, per = (n + rows - 1) / rows;
+    float widest = 0.f;                       // a narrow column gets more rows instead of cut names
+    for (const char* o : opts) widest = std::max(widest, TextSize(F_Small, o).x + 6 * S);
+    while (per > 1 && (w - pad * 2) / per < widest) { --per; rows = (n + per - 1) / per; }
     float segH = 32 * S;
     float titleH = title ? F_Body->FontSize + 8 * S : 0.f;
     float h = pad + titleH + segH * rows + pad;

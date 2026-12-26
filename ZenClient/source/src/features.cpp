@@ -1057,6 +1057,8 @@ void Watch(int frame) {
 }
 } // namespace pz
 
+#include "features_pvp.inl"
+
 // ---------------------------------------------------------------- dev commands
 void DevLog(const char* what) { LOG("dev: %s", what); }
 
@@ -1252,6 +1254,7 @@ void MainTick() {
 
     RunMainQueue();
     pz::Watch(frame);
+    pvp::Tick(dt);
 
     g_sceneTimer -= dt;
     if (g_sceneTimer <= 0) { g_sceneTimer = 0.5f; TrackScene(); }
@@ -1375,13 +1378,15 @@ void FinishIntroVisuals(Il2CppObject* days) {
     if (il2::Alive(au) && m_AudioStop) il2::Invoke(m_AudioStop, au, nullptr);
 }
 
-bool hk_StartDaysMoveNext(Il2CppObject* self, const MethodInfo* mi) {
-    if (!g_cfg.skipIntro || off_sdState < 0 || off_sdCurrent < 0) return o_StartDaysMoveNext(self, mi);
+// The PvP mode always starts right away.
+bool StartDaysStep(Il2CppObject* self, const MethodInfo* mi) {
+    const bool fast = pvp::On();
+    if ((!g_cfg.skipIntro && !fast) || off_sdState < 0 || off_sdCurrent < 0) return o_StartDaysMoveNext(self, mi);
     int state = il2::At<int>(self, off_sdState);
     Il2CppObject* days = off_sdThis >= 0 ? il2::At<Il2CppObject*>(self, off_sdThis) : nullptr;
     // Days.StartNew increments CurrentDay before starting the coroutine, so day > 1 = a new day after being caught
     bool newDay = il2::Alive(days) && off_curDay >= 0 && il2::At<float>(days, off_curDay) > 1.5f;
-    if (newDay && !g_cfg.skipIntroNewDay) return o_StartDaysMoveNext(self, mi);
+    if (newDay && !g_cfg.skipIntroNewDay && !fast) return o_StartDaysMoveNext(self, mi);
     if (state == 0) {
         bool r = o_StartDaysMoveNext(self, mi);
         if (r && IsWait(il2::At<Il2CppObject*>(self, off_sdCurrent))) il2::At<Il2CppObject*>(self, off_sdCurrent) = nullptr;  // one frame
@@ -1401,9 +1406,15 @@ bool hk_StartDaysMoveNext(Il2CppObject* self, const MethodInfo* mi) {
     return true;
 }
 
+bool hk_StartDaysMoveNext(Il2CppObject* self, const MethodInfo* mi) {
+    bool more = StartDaysStep(self, mi);
+    if (!more && off_sdThis >= 0) pvp::DayStarted(il2::At<Il2CppObject*>(self, off_sdThis));
+    return more;
+}
+
 bool hk_TimerloadingMoveNext(Il2CppObject* self, const MethodInfo* mi) {
     bool r = o_TimerloadingMoveNext(self, mi);
-    if (r && g_cfg.skipIntro && g_cfg.skipLoading && off_tlCurrent >= 0 && IsWait(il2::At<Il2CppObject*>(self, off_tlCurrent))) {
+    if (r && ((g_cfg.skipIntro && g_cfg.skipLoading) || pvp::On()) && off_tlCurrent >= 0 && IsWait(il2::At<Il2CppObject*>(self, off_tlCurrent))) {
         il2::At<Il2CppObject*>(self, off_tlCurrent) = nullptr;   // load the level on the next frame instead of in 3.5 s
         LOG("quick start: loading screen skipped");
     }
@@ -1524,6 +1535,8 @@ void ActionGame(int act) {
     });
 }
 
+void ActionPvp(bool start) { PostMain([start] { if (start) pvp::Start(); else pvp::Leave(); }); }
+
 void DevPostRender(const std::string& cmd) { std::lock_guard<std::mutex> lk(g_devRenderMtx); g_devRender.push_back(cmd); }
 bool DevPopRender(std::string& out) {
     std::lock_guard<std::mutex> lk(g_devRenderMtx);
@@ -1555,7 +1568,7 @@ bool FeaturesInit() {
         {"PlayerStatus", "DamageFeet", 0}, {"PlayerStatus", "DamageSpider", 0}, {"PlayerStatus", "MomDeath", 0},
         {"PlayerStatus", "GrannyCaughtYou", 0}, {"PlayerStatus", "GrannyCaughtYouBed", 0},
         {"PlayerStatus", "GrandpaCaughtYou", 0}, {"PlayerStatus", "GrandpaCaughtYouBed", 0},
-        {"PlayerStatus", "KnockDeath", 0}, {"PlayerStatus", "NormalDeath", 0},
+        {"PlayerStatus", "KnockDeath", 0},     // NormalDeath: pvp::hk_NormalDeath
         {"PickGranny", "OnTriggerStay", 1}, {"PickGrandpa", "OnTriggerStay", 1},
         {"AI_MomSpider", "MomCaughtPlayer", 0}, {"AtticSpider", "StingKill", 0},
         {"DeadlyDart", "OnTriggerEnter", 1}, {"RatEnemy", "OnTriggerEnter", 1},
@@ -1635,6 +1648,8 @@ bool FeaturesInit() {
         LOG("pause menu: screens=%d/%d/%d/%d info=%d wait=%d methods=%d%d%d%d hooks=%d/%d", pz::offRoot[0], pz::offRoot[1], pz::offRoot[2], pz::offRoot[3],
             pz::offInfo, pz::offWaiting, !!pz::m_Pause, !!pz::m_Resume, !!pz::m_Restart, !!pz::m_ToMenu, h1, h2);
     }
+    Hook(il2::Fn(k_PlayerStatus, "NormalDeath", 0), reinterpret_cast<void*>(&pvp::hk_NormalDeath), &pvp::o_NormalDeath);
+    pvp::Init();
     LOG("features init done (drivers ok=%d)", any ? 1 : 0);
     return any;
 }

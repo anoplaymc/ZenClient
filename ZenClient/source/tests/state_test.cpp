@@ -141,6 +141,14 @@ int main(int argc, char** argv) {
         CHECK(g_cfg.god && g_cfg.cuiTitle1 == "Моё" && g_cfg.cuiLayout == 2 && g_cfg.menuW == 900 && g_cfg.theme == ThemeBuiltinName(i));
     }
     CHECK(ThemeUndoCount() == (size_t)ThemeBuiltinCount());
+    {   // a theme brings the decoration, but not the look of the menu, the columns or the PvP rules
+        Config keep = g_cfg; Config t; g_cfg.menuStyle = 1; g_cfg.menuFold = 5; g_cfg.pvpLevel = 4; g_cfg.menuDecor = 0;
+        CHECK(ThemeBuiltinConfig(7, t) && t.menuDecor == 1 && t.menuStyle == 1 && t.menuFold == 5 && t.pvpLevel == 4);
+        CHECK(ThemeBuiltinConfig(6, t) && t.menuDecor == 0);
+        g_cfg.pvpHpHis = 1e9f; g_cfg.pvpRounds = 0; g_cfg.menuDecor = 99; std::string wild = ConfigToJson(""), e; ConfigFromJson(wild, nullptr, &e);
+        CHECK(g_cfg.pvpHpHis == 1000.f && g_cfg.pvpRounds == 1 && g_cfg.menuDecor == 5);
+        g_cfg = keep;
+    }
     while (ThemeUndo()) {}
     ConfigCurrent(b);
     x.cfg = Config{}; x.cfg.god = true; x.cfg.cuiTitle1 = "Моё"; x.cfg.cuiLayout = 2; x.cfg.menuW = 900;

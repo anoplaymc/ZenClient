@@ -117,6 +117,21 @@ struct Config {
     int menuAnim = 0;              // 0 rise, 1 slide, 2 fade, 3 none
     int menuKey = 0;               // index into kMenuKeys (ui.cpp)
     bool menuStatus = true;        // game state in the sidebar
+    int menuStyle = 0;             // 0 window, 1 list (a column per section, whole screen), 2 tabs on top, 3 side panel
+    float menuColW = 330.f;        // list: least width of a column
+    int menuFold = 0;              // list: folded columns, bit per section
+    int menuDecor = 0;             // 0 none, 1 New Year, 2 Halloween, 3 sakura, 4 matrix, 5 space
+    float menuDecorK = 1.f;        // how much of it
+    // ---- PvP with Grandpa
+    int pvpLevel = 1;              // his speed, reaction and sight: the game's difficulty 0..5
+    int pvpRounds = 5;             // wins needed
+    float pvpHpMine = 100.f, pvpHpHis = 150.f;
+    float pvpDmgMine = 60.f, pvpDmgHis = 34.f;
+    float pvpRespawn = 4.f;        // seconds until Grandpa is back
+    bool pvpHunt = true;           // he looks for the player by himself
+    bool pvpGrab = false;          // he can also grab the player up close
+    bool pvpHeal = true;           // a won round restores the health
+    bool pvpFx = true;             // red edges and the hit mark
     // ---- watermark
     int wmPos = 0;                 // 0 top centre, 1 top left, 2 top right, 3 bottom left, 4 bottom centre, 5 bottom right
     int wmStyle = 0;               // 0 pill, 1 rectangle, 2 text only
@@ -235,6 +250,13 @@ struct UiElem {
     std::string note;      // value on the right side of a button
 };
 
+struct PvpSnap {
+    bool on = false, fight = false;     // on: the mode is running (or loading), fight: the level is there
+    float hp = 0, hpMax = 100, foe = 0, foeMax = 100, respawn = 0, msgT = 0;
+    int mine = 0, his = 0, need = 5, ammo = 2, hits = 0, hurts = 0;
+    bool over = false, won = false, dead = false;
+    std::string msg;
+};
 struct Snapshot {
     std::mutex mtx;
     std::vector<EspEntry> esp;
@@ -250,6 +272,7 @@ struct Snapshot {
     float coins = 0;
     int day = 0;                        // current day of the run (0 = unknown / not in a run)
     int dayMax = 0;                     // last day (5, or 6 with the extra day)
+    PvpSnap pvp;
     std::vector<UiElem> ui;
     std::vector<std::string> uiTexts;   // texts of the pause screen; "name\tvalue" = two columns
     bool uiLoading = false;

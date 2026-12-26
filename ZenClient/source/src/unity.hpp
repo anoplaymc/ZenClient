@@ -38,6 +38,8 @@ Il2CppArray* ComponentsIn(Il2CppObject* go, void* klass, bool recursive, bool in
 
 int Layer(Il2CppObject* go);
 bool ActiveInHierarchy(Il2CppObject* go);
+bool ActiveSelf(Il2CppObject* go);
+void SetActive(Il2CppObject* go, bool on);
 
 V3 Pos(Il2CppObject* tr);
 void SetPos(Il2CppObject* tr, V3 p);

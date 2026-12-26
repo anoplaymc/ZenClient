@@ -42,6 +42,8 @@ void ActionGiveCoins(double, bool) {}
 static std::string g_pressed;
 static int g_gameAct = -1, g_gameActs = 0;
 void ActionGame(int act) { g_gameAct = act; ++g_gameActs; }
+static int g_pvpStarts = 0, g_pvpLeaves = 0;
+void ActionPvp(bool start) { ++(start ? g_pvpStarts : g_pvpLeaves); }
 void ActionUiPress(const UiElem& e, int, float) { ++g_presses; g_pressed = e.label; }
 #else
 void ActionUiPress(const UiElem&, int, float) { ++g_presses; }
@@ -187,6 +189,12 @@ static void FakePause(int screen) {
     }
 }
 #endif
+#ifndef ZEN_BASE
+static void FakePvp(bool on, float hp = 100, float foe = 150) {
+    std::lock_guard<std::mutex> lk(g_snap.mtx);
+    PvpSnap s; s.on = s.fight = on; s.hp = hp; s.foe = foe; s.foeMax = 150; s.mine = 2; s.his = 1; g_snap.pvp = s;
+}
+#endif
 static void Fresh() { g_cfg = Config(); g_cuiRules.clear(); g_cuiPages.clear(); g_toasts.clear(); }
 
 // Frames without the ZenClient window: these must look the same as in the previous version.
@@ -219,7 +227,8 @@ static ImGuiWindow* Win(const char* part) {
 static ImGuiID In(ImGuiID s, const char* n) { return ImHashStr(n, 0, s); }
 static ImGuiID In(ImGuiID s, int n) { return ImHashData(&n, sizeof n, s); }
 static void Press(ImGuiID id) { ImGui::ActivateItemByID(id); Frame(2); }
-static ImGuiID Content() { ImGuiWindow* w = Win("##content"); return w ? w->ID : 0; }
+static const char* g_contentPart = "##content";
+static ImGuiID Content() { ImGuiWindow* w = Win(g_contentPart); return w ? w->ID : 0; }
 static void Btn(const char* id) { Press(In(In(Content(), id), "##b")); }
 static void Btn(const std::string& scope, const char* id) { Press(In(In(In(Content(), scope.c_str()), id), "##b")); }
 static void Row(const char* id) { Press(In(In(Content(), id), "##row")); }
@@ -355,6 +364,54 @@ static void Clicks() {
     UiSetMenuOpen(true); Frame(5); CHECK(!UiPauseActive() && UiWantsInput()); UiSetMenuOpen(false);
     g_escBackRequest = true; FakeGame(); Frame(90); CHECK(!UiPauseActive() && !UiWantsInput() && g_customAnim < 0.01f);
     FakeMenu(true); Frame(60); CHECK(!g_pauseLook && UiCustomActive() && g_pageTexts.empty() && g_pageHistory.empty() && !g_escBackRequest);
+    // ---- PvP tab and its panel
+    Fresh(); FakeGame(); UiSetMenuOpen(true); Tab(kTabPvp);
+    Btn("pvpgo"); CHECK(g_pvpStarts == 1 && !g_menuOpen);
+    UiSetMenuOpen(true); FakePvp(true); Frame(30); Btn("pvpquit"); CHECK(g_pvpLeaves == 1 && !g_menuOpen);
+    UiSetMenuOpen(true); Frame(30); Btn("plv", "next"); CHECK(g_cfg.pvpLevel == 2); Row("phu"); CHECK(!g_cfg.pvpHunt); Row("pgr"); CHECK(g_cfg.pvpGrab); Row("phe"); CHECK(!g_cfg.pvpHeal); Row("pfx"); CHECK(!g_cfg.pvpFx);
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.inGame = g_snap.inMainMenu = false; g_snap.pvp = PvpSnap(); }
+    Btn("pvpgo"); CHECK(g_pvpStarts == 1 && g_menuOpen);                                      // the game is still loading
+    UiSetMenuOpen(false); Fresh(); g_cfg.watermark = false; FakeGame(); g_snap.esp.clear(); Frame(200);
+    int empty = ImGui::GetBackgroundDrawList()->VtxBuffer.Size;
+    FakePvp(true); Frame(60); CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size > empty + 100);
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.inPause = true; } Frame(200); CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size == empty);
+    FakeGame(); g_snap.esp.clear(); g_cfg.cleanScreen = true; Frame(200); CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size == 0);
+    FakePvp(false); Frame(60);
+    // ---- looks of the menu: the same things must work in each of them
+    for (int st = 0; st < 4; ++st) for (int dec = 0; dec < 6; ++dec) {
+        Fresh(); FakeMenu(); g_cfg.menuStyle = st; g_cfg.menuDecor = dec; g_cfg.tab = 0; UiSetMenuOpen(true); Frame(60);
+        CHECK(Win("##zenmenu") && Win(st == 1 ? "##col0" : "##content"));
+        UiSetMenuOpen(false); Frame(80); CHECK(!Win("##zenmenu") && !UiWantsInput());
+        CHECK(!dec || ImGui::GetBackgroundDrawList()->VtxBuffer.Size == 0);                   // decorations leave with the menu
+    }
+    for (int st = 2; st < 4; ++st) {
+        Fresh(); FakeMenu(); g_cfg.menuStyle = st; UiSetMenuOpen(true); Frame(40);
+        for (int t = 0; t < kTabCount; ++t) { char id[16]; snprintf(id, sizeof id, "##tab%d", t); Press(In(Win("##zenmenu")->ID, id)); CHECK(g_cfg.tab == t); }
+        Tab(1); Row("god"); CHECK(g_cfg.god);
+        Tab(4); Seg("mstyle", 0); CHECK(g_cfg.menuStyle == 0); UiSetMenuOpen(false); Frame(60);
+    }
+    Fresh(); FakeMenu(); UiSetMenuOpen(true); Tab(4); Seg("mstyle", 1); CHECK(g_cfg.menuStyle == 1); Frame(40);
+    UiSetMenuOpen(false); Frame(60);
+    for (int t = 0; t < kTabCount; ++t) {                                                     // opens at the last used column
+        char id[16]; g_cfg.tab = t; UiSetMenuOpen(true); Frame(40);
+        snprintf(id, sizeof id, "##col%d", t); ImGuiWindow* w = Win(id);
+        CHECK(w && w->Pos.x >= 0 && w->Pos.x + w->Size.x <= g_w && w->Pos.y + w->Size.y <= g_h);
+        snprintf(id, sizeof id, "##tab%d", t); ImGuiID tab = In(Win("##cols")->ID, id);
+        ImGui::GetIO().AddMousePosEvent(-100, -100); Frame(1);
+        Press(tab); CHECK(g_cfg.menuFold == 1 << t); Frame(60); Press(tab); CHECK(g_cfg.menuFold == 0); Frame(60);
+        UiSetMenuOpen(false); Frame(60);
+    }
+    g_cfg.tab = 1; UiSetMenuOpen(true); Frame(40); g_contentPart = "##col1"; Row("god"); CHECK(g_cfg.god);
+    UiSetMenuOpen(false); Frame(60); g_cfg.tab = kTabKeys; UiSetMenuOpen(true); Frame(40); g_contentPart = "##col8";
+    g_cfg.tab = 0; Btn("bk0"); CHECK(UiCapturingKey()); UiKeyDown(VK_F6); Frame(2); CHECK(g_cfg.binds[BA_Restart] == VK_F6);
+    UiSetMenuOpen(false); Frame(60); g_cfg.tab = 4; UiSetMenuOpen(true); Frame(40); g_contentPart = "##col4";
+    before = Now(); Press(In(In(Content(), 1007), "##theme")); CHECK(ThemePreviewActive() && g_cfg.menuDecor == 1 && g_cfg.menuStyle == 1); Bar("pvno"); CHECK(Now() == before);
+    { ImGuiWindow* c = Win("##cols"); float x = c->Scroll.x; ImGuiIO& io = ImGui::GetIO();                  // Shift + wheel moves the row, the wheel alone a column
+      ImGuiWindow* col = Win("##col4"); io.AddMousePosEvent(col->Pos.x + 100, col->Pos.y + 300); Frame(3);
+      io.AddMouseWheelEvent(0, -2); Frame(10); CHECK(c->Scroll.x == x && col->Scroll.y > 0); Frame(120);
+      io.AddKeyEvent(ImGuiMod_Shift, true); Frame(2); io.AddMouseWheelEvent(0, 2); Frame(10); io.AddKeyEvent(ImGuiMod_Shift, false); Frame(2); CHECK(c->Scroll.x < x); }
+    { ImGuiWindow* w = Win("##zenmenu"); Press(In(In(w->ID, "lclose"), "##b")); CHECK(!g_menuOpen); }
+    g_contentPart = "##content"; Frame(60);
     Fresh(); FakeGame(); Frame(60);
     printf("click: %d checks, %d failed\n", g_checks, g_failed);
 }
@@ -369,7 +426,8 @@ static void Fuzz(unsigned seed) {
     for (int step = 0; step < 2600; ++step) {
         if (step % 200 == 0) { ImVec2 s = sizes[rnd(6)]; g_w = s.x; g_h = s.y; UiOnResize(g_w, g_h); }
         if (step % 60 == 0) { int k = rnd(3); if (k == 0) FakeMenu(rnd(2)); else if (k == 1) FakeGame(); else FakePause(rnd(5)); }
-        if (step % 25 == 0) { UiSetMenuOpen(rnd(5) != 0); g_cfg.tab = rnd(kTabCount); g_cfg.cuiSubTab = rnd(9); if (rnd(3) == 0) g_cfg.customUi = true; }
+        if (step % 25 == 0) { UiSetMenuOpen(rnd(5) != 0); g_cfg.tab = rnd(kTabCount); g_cfg.cuiSubTab = rnd(9); if (rnd(3) == 0) g_cfg.customUi = true;
+            g_cfg.menuStyle = rnd(4); g_cfg.menuDecor = rnd(6); FakePvp(rnd(2), (float)rnd(120), (float)rnd(150)); g_snap.pvp.over = rnd(4) == 0; g_snap.pvp.hurts = rnd(9); }
         io.AddMousePosEvent((float)rnd((int)g_w), (float)rnd((int)g_h));
         if (rnd(4) == 0) io.AddMouseWheelEvent(0, (float)(rnd(7) - 3));
         Frame(1);
@@ -446,6 +504,31 @@ static void Shots(const std::string& dir) {
     }
     SavePng(Grid(tabs, 2, 1), dir + "\\overlay.png");
 }
+// looks of the menu and the PvP panel
+static void Styles(const std::string& dir) {
+    std::vector<Image> v;
+    auto shot = [&](int frames) { Frame(frames); Image i; Frame(1, &i); v.push_back(std::move(i)); };
+    for (int st = 1; st < 4; ++st) for (int k = 0; k < 2; ++k) {
+        UiSetMenuOpen(false); Frame(60); Fresh(); FakeGame(); g_cfg.menuStyle = st; g_cfg.tab = k ? 4 : 0;
+        if (k) g_cfg.menuFold = 0b0110;
+        UiSetMenuOpen(true); shot(120);
+    }
+    SavePng(Grid(v, 2), dir + "\\styles.png"); v.clear();
+    for (int k = 0; k < 2; ++k) { UiSetMenuOpen(false); Frame(60); Fresh(); FakeGame(); g_cfg.watermark = g_cfg.hudOn = g_cfg.radarOn = true; g_cfg.menuStyle = 1; g_cfg.menuDecor = k; g_cfg.tab = k ? 9 : 0; UiSetMenuOpen(true); shot(150); }
+    SavePng(Grid(v, 1), dir + "\\list.png"); v.clear();
+    for (int d = 0; d < 5; ++d) { UiSetMenuOpen(false); Frame(60); Fresh(); FakeGame(); ThemeApplyBuiltin(7 + d); g_cfg.tab = 9; UiSetMenuOpen(true); shot(150); }
+    UiSetMenuOpen(false); Frame(60); Fresh(); FakeGame(); ThemeApplyBuiltin(7); g_cfg.menuStyle = 1; UiSetMenuOpen(true); shot(150);
+    SavePng(Grid(v, 2), dir + "\\decor.png"); v.clear();
+    static const ImVec2 sz[] = {{800, 600}, {1280, 720}, {640, 480}};
+    for (auto s : sz) for (int st = 1; st < 4; ++st) { UiSetMenuOpen(false); Frame(60); Fresh(); FakeMenu(); g_cfg.menuStyle = st; g_cfg.menuDecor = 1; g_w = s.x; g_h = s.y; UiOnResize(g_w, g_h); g_cfg.tab = 9; UiSetMenuOpen(true); shot(120); }
+    SavePng(Grid(v, 3), dir + "\\small.png"); v.clear();
+    UiSetMenuOpen(false); g_w = 1920; g_h = 1080; UiOnResize(g_w, g_h); Fresh(); FakeGame(); g_snap.esp.clear(); g_cfg.hudOn = g_cfg.radarOn = true; Frame(60);
+    FakePvp(true, 100, 150); { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.pvp.msg = "К бою!"; g_snap.pvp.msgT = 1.5f; } shot(90);
+    FakePvp(true, 32, 90); g_snap.pvp.hits = 1; g_snap.pvp.hurts = 1; g_snap.pvp.ammo = 1; shot(8);
+    FakePvp(true, 66, 0); g_snap.pvp.respawn = 2.4f; g_snap.pvp.over = g_snap.pvp.won = true; shot(90);
+    FakePvp(true, 0, 90); g_snap.pvp.over = g_snap.pvp.dead = true; shot(90);
+    SavePng(Grid(v, 2), dir + "\\pvp.png");
+}
 #endif
 
 static void Perf() {
@@ -468,8 +551,12 @@ static void Perf() {
     Fresh(); g_cfg.customUi = true; FakePause(3); run("custom pause menu"); Fresh(); FakeMenu(true); g_cfg.customUi = true;
 #endif
     UiSetMenuOpen(true);
-    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications", "tab key binds"};
+    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications", "tab key binds", "tab pvp"};
     for (int i = 0; i < kTabCount; ++i) { g_cfg.tab = i; run(n[i]); }
+#ifndef ZEN_BASE
+    g_cfg.menuStyle = 1; run("list"); g_cfg.menuDecor = 1; run("list, New Year");
+    g_cfg.menuDecor = 4; run("list, matrix"); g_cfg.menuStyle = 0; run("window, matrix");
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -510,6 +597,7 @@ int main(int argc, char** argv) {
     } else if (mode == "perf") Perf();
 #ifndef ZEN_BASE
     else if (mode == "shots") Shots(arg);
+    else if (mode == "styles") Styles(arg);
     else if (mode == "click") Clicks();
     else if (mode == "fuzz") Fuzz(atoi(arg.c_str()));
     rc = g_failed != 0;
