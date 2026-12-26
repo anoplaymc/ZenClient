@@ -1,0 +1,197 @@
+// Tests of settings, configs and themes. No game and no window needed.
+//   state_test <empty work folder> [old config.ini] [old config.json]
+#include "state.hpp"
+#include "log.hpp"
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+static int g_bad = 0, g_all = 0;
+#define CHECK(x) do { ++g_all; if (!(x)) { ++g_bad; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static std::string Slurp(const std::string& p) { std::string s; ReadFileU8(p, s); return s; }
+static bool Near(float a, float b) { return std::fabs(a - b) < 0.0006f; }
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    g_baseDir = std::string(argv[1]) + "\\";
+    zlog::Init(g_baseDir + "test.log");
+    std::string err, name;
+    const Config def;
+
+    // ---- files written by the previous version
+    if (argc > 2) {
+        CHECK(CopyFileW(WidePath(argv[2]).c_str(), WidePath(g_baseDir + "config.ini").c_str(), FALSE));
+        std::string before = Slurp(argv[2]);
+        ConfigLoad();
+        int lines = 0, kept = 0;
+        ConfigSave();
+        std::string after = "\n" + Slurp(g_baseDir + "config.ini");
+        for (size_t p = 0; p < before.size();) {
+            size_t e = before.find('\n', p);
+            if (e == std::string::npos) e = before.size();
+            std::string l = before.substr(p, e - p);
+            while (!l.empty() && l.back() == '\r') l.pop_back();
+            p = e + 1;
+            if (l.empty() || l[0] == ';') continue;
+            ++lines;
+            std::string norm = after;
+            size_t q;
+            while ((q = norm.find('\r')) != std::string::npos) norm.erase(q, 1);
+            if (norm.find("\n" + l + "\n") != std::string::npos) ++kept; else printf("  changed: %s\n", l.c_str());
+        }
+        printf("old config.ini: %d of %d lines unchanged after load + save\n", kept, lines);
+        CHECK(lines > 100 && kept == lines);
+    }
+    if (argc > 3) {
+        ConfigData d;
+        CHECK(ConfigParse(Slurp(argv[3]), d, &err));
+        CHECK(d.cfg.espLabelStyle == def.espLabelStyle && d.cfg.cuiGlowK == def.cuiGlowK && !d.cfg.cuiColOn[0]);
+        CHECK(ProfileImport(Slurp(argv[3]), "x", &name, &err));
+        printf("old profile imported as '%s'\n", name.c_str());
+        ConfigData back;
+        CHECK(ProfileRead(name, back, &err));
+        CHECK(ConfigCompare(d, back).empty());
+    }
+
+    // ---- round trip of every setting type
+    ConfigResetAll();
+    g_cfg.cuiColOn[CC_Border] = true; g_cfg.cuiCol[CC_Border][1] = 0.25f; g_cfg.toastMute = 5; g_cfg.wmText = "Текст \"в\" \\ кавычках";
+    g_cfg.cuiBg = 5; g_cfg.espCatCol[IT_Weapon][2] = 0.125f;
+    g_cuiRules["k"] = {CP_More, 3, true, false, "Orig", "Своё"};
+    g_cuiPages["p"] = {2, "Заголовок"};
+    ConfigData a, b;
+    ConfigCurrent(a);
+    CHECK(ConfigParse(ConfigToJson("Имя", "Описание\nв две строки"), b, &err));
+    CHECK(b.name == "Имя" && b.description == "Описание\nв две строки");
+    CHECK(ConfigCompare(a, b).empty());
+
+    ConfigSave();
+    ConfigResetAll();
+    ConfigLoad();
+    CHECK(g_cfg.toastMute == 5 && Near(g_cfg.cuiCol[CC_Border][1], 0.25f) && g_cfg.wmText == a.cfg.wmText);
+    CHECK(g_cuiRules["k"].label == "Своё" && g_cuiPages["p"].mode == 2);
+
+    // ---- damaged and hostile input never changes the settings
+    ConfigCurrent(a);
+    for (const char* bad : {"", "{", "[]", "{\"settings\": 5}", "nonsense", "{\"settings\": {\"fov\": }}", "{\"zenclient_theme\":1,\"settings\":{}}"}) {
+        CHECK(!ConfigFromJson(bad, nullptr, &err) && !err.empty());
+    }
+    CHECK(!ConfigFromJson(std::string(200000, '['), nullptr, &err));
+    ConfigCurrent(b);
+    CHECK(ConfigCompare(a, b).empty());
+    CHECK(ConfigParse("{\"settings\":{\"fov\":1e308,\"cui_bg\":-1e300,\"toast_mute\":99999999999,\"speed_mul\":\"x\",\"god\":1,\"cui_shadow_size\":-5,\"unknown\":[1,{}]},"
+                      "\"ui_rules\":{\"q\":{\"place\":1e99,\"order\":-1e99}}}", b, &err));
+    CHECK(b.cfg.fov == 130.f && b.cfg.cuiBg == 0 && b.cfg.toastMute == 31 && b.cfg.speedMul == def.speedMul && b.cfg.god && Near(b.cfg.cuiShadowSize, 0.2f));
+    CHECK(b.rules["q"].place == CP_Hidden && b.rules["q"].order == -1000);
+    WriteFileUtf8(g_baseDir + "config.ini", "speed_mul=nan\nfly_speed=nan\nopacity=nan\naccent_r=nan\nmenu_w=nan\nhud_scale=nan\ntab=77\nbroken line\n=\n");
+    ConfigLoad();
+    CHECK(g_cfg.speedMul == 2.f && g_cfg.flySpeed == 7.f && g_cfg.opacity == 0.95f && g_cfg.accent[0] == 0.5f && g_cfg.menuW == 640.f && g_cfg.hudScale == 0.7f && g_cfg.tab == 0);
+
+    // ---- profiles
+    ConfigResetAll();
+    CHECK(ProfileSave("Стелс", &err));
+    CHECK(ProfileDescribe("Стелс", "Для \"тихой\" игры", &err));
+    CHECK(ProfileBackups("Стелс").empty());
+    g_cfg.god = true;
+    CHECK(ProfileSave("Стелс", &err));
+    ConfigData p;
+    CHECK(ProfileRead("Стелс", p, &err) && p.cfg.god && p.description == "Для \"тихой\" игры");   // overwriting keeps the description
+    CHECK(ProfileBackups("Стелс").size() == 1);
+    CHECK(ProfileSave("Стелс", &err) && ProfileBackups("Стелс").size() == 1);                       // same content: no extra copy
+    for (int i = 0; i < 9; ++i) { g_cfg.fov = 60.f + i; CHECK(ProfileSave("Стелс", &err)); Sleep(3); }
+    auto bk = ProfileBackups("Стелс");
+    CHECK(bk.size() == 5 && bk[0] > bk[4]);
+    CHECK(ProfileRestore("Стелс", bk[0], &err) && ProfileRead("Стелс", p, &err) && Near(p.cfg.fov, 67.f));
+    CHECK(!ProfileRestore("Стелс", "nope", &err));
+    CHECK(ProfileDuplicate("Стелс", &name, &err) && name == "Стелс (2)" && ProfileRead(name, p, &err) && p.name == name);
+    CHECK(ProfileRename("Стелс (2)", "a/b:c", &err) && ProfileExists("abc") && ProfileRead("abc", p, &err) && p.name == "abc");
+    CHECK(!ProfileRename("abc", "Стелс", &err));
+    WriteFileUtf8(ProfilesFolder() + "битый.json", "{ \"settings\": ");
+    bool sawBroken = false, sawDesc = false;
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto& i : ProfileList()) { if (i.name == "битый") sawBroken = !i.error.empty(); if (i.name == "Стелс") sawDesc = i.description == "Для \"тихой\" игры"; }
+    CHECK(sawBroken && sawDesc);
+    CHECK(!ProfileLoad("битый", &err));
+    ConfigData x, y;
+    x.cfg = Config{}; y.cfg = Config{};
+    y.cfg.god = true; y.cfg.accent[0] = 1.f; y.cfg.accent[2] = 0.f;
+    auto df = ConfigCompare(x, y);
+    CHECK(df.size() == 2 && df[0].label == "God Mode" && df[1].key == "accent" && df[1].b == "#FFDE00");
+
+    // ---- themes
+    ConfigResetAll();
+    g_cfg.god = true; g_cfg.cuiTitle1 = "Моё"; g_cfg.cuiLayout = 2; g_cfg.menuW = 900;
+    for (int i = 0; i < ThemeBuiltinCount(); ++i) {
+        ThemeApplyBuiltin(i);
+        CHECK(g_cfg.god && g_cfg.cuiTitle1 == "Моё" && g_cfg.cuiLayout == 2 && g_cfg.menuW == 900 && g_cfg.theme == ThemeBuiltinName(i));
+    }
+    CHECK(ThemeUndoCount() == (size_t)ThemeBuiltinCount());
+    while (ThemeUndo()) {}
+    ConfigCurrent(b);
+    x.cfg = Config{}; x.cfg.god = true; x.cfg.cuiTitle1 = "Моё"; x.cfg.cuiLayout = 2; x.cfg.menuW = 900;
+    CHECK(ConfigCompare(x, b).empty());
+    ThemeApplyBuiltin(2);
+    ConfigCurrent(a);
+    CHECK(ThemeSave("Моя: тема", &err) && ThemeList().size() == 1 && ThemeList()[0] == "Моя тема");
+    ThemeApplyBuiltin(1);
+    CHECK(ThemeLoad("Моя тема", &err));
+    a.cfg.theme = g_cfg.theme;
+    ConfigCurrent(b);
+    CHECK(ConfigCompare(a, b).empty());
+    CHECK(!ThemeFromJson("{\"settings\":{\"god\":true}}", &name, &err));    // nothing visual inside
+    // preview: rolled back look, other changes kept, nothing written before the decision
+    ConfigSave();
+    std::string disk = Slurp(g_baseDir + "config.ini");
+    ThemePreviewBegin(); ThemeApplyBuiltin(4);
+    ThemePreviewBegin(); ThemeApplyBuiltin(5);
+    g_cfg.fly = true; ConfigMarkDirty(); ConfigTick(5.f);
+    CHECK(Slurp(g_baseDir + "config.ini") == disk);
+    ConfigFlush();                                         // closing the game during a preview
+    CHECK(!ThemePreviewActive() && g_cfg.fly && g_cfg.theme == "Моя тема" && Slurp(g_baseDir + "config.ini").find("fly=1") != std::string::npos);
+    g_cfg.fly = false;
+    ConfigCurrent(b);
+    CHECK(ConfigCompare(a, b).empty());
+
+    // ---- every setting has a readable name in the comparison
+    {
+        const Config keep = g_cfg;
+        g_cfg = Config(); ConfigSave();
+        std::string ini = Slurp(g_baseDir + "config.ini");
+        ConfigData d0, d1;
+        ConfigCurrent(d0);
+        int named = 0;
+        for (size_t p = 0; p < ini.size();) {
+            size_t e = std::min(ini.find('\n', p), ini.size()), q = ini.find('=', p);
+            std::string key = q < e ? ini.substr(p, q - p) : "";
+            p = e + 1;
+            for (const char* v : {"0", "1", "0.7", "60"}) {
+                g_cfg = Config();
+                if (!ConfigSetByName(key, v)) continue;
+                ConfigCurrent(d1);
+                for (auto& d : ConfigCompare(d0, d1)) {
+                    ++named;
+                    size_t c = d.label.find(": ");
+                    std::string rest = c == std::string::npos ? d.label : d.label.substr(c + 2);
+                    bool technical = d.label.find('_') != std::string::npos || (rest[0] >= 'a' && rest[0] <= 'z');
+                    if (technical) printf("  no name: %s\n", d.key.c_str());
+                    CHECK(!technical);
+                }
+            }
+        }
+        CHECK(named > 200);
+        g_cfg = keep; ConfigSave();
+    }
+    // ---- item categories: names of the objects in the game's level
+    {
+        const std::pair<const char*, int> items[] = {{"Car Key", IT_Key}, {"MasterKey", IT_Key}, {"PadlockCode", IT_Key}, {"ElectricCoilKey", IT_Key}, {"Hammer", IT_Tool}, {"CuttingPliers", IT_Tool},
+            {"Wheel Crank", IT_Tool}, {"RemoteControl", IT_Tool}, {"ElectricBaton", IT_Weapon}, {"Car Battery", IT_Part}, {"SparkPlug", IT_Part}, {"Red Cogwheel", IT_Part}, {"StabilizerFuse", IT_Part},
+            {"Book", IT_Other}, {"SpiderMeat", IT_Other}, {"Watermelon", IT_Other}, {"", IT_Other}};
+        for (auto& [n, c] : items) { if (ItemCategory(n) != c) printf("  %s -> %d\n", n, ItemCategory(n)); CHECK(ItemCategory(n) == c); }
+    }
+
+    printf("%d checks, %d failed\n", g_all, g_bad);
+    return g_bad ? 1 : 0;
+}

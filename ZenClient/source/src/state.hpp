@@ -1,0 +1,336 @@
+// ZenClient - shared state between the Unity main thread and the render thread.
+#pragma once
+#include <string>
+#include <vector>
+#include <mutex>
+#include <functional>
+#include <atomic>
+
+// Elements of the custom menu that can have their own colour.
+enum CuiColorSlot { CC_Button = 0, CC_Button2, CC_Text, CC_Border, CC_Title, CC_Title2, CC_Tag, CC_Group,
+                    CC_Toggle, CC_Slider, CC_Primary, CC_PrimaryText, CC_Hint, CC_Shadow, CC_Count };
+enum ItemCat { IT_Key = 0, IT_Tool, IT_Weapon, IT_Part, IT_Other, IT_Count };
+enum ToastKind { TK_Info = 0, TK_Success, TK_Warning, TK_Error, TK_Count };
+enum ToastCat { TC_General = 0, TC_Configs, TC_Themes, TC_Game, TC_Updates, TC_Count };
+
+struct Config {
+    // Client
+    bool watermark = true;
+    // Visuals
+    bool hitboxes = false;
+    bool hbNpc = true;
+    bool hbItems = true;
+    bool hbLabels = true;
+    bool fullBright = false;       // no darkness / fog on any difficulty
+    bool fbNoFog = true;
+    float fbStrength = 1.f;
+    // Player
+    bool god = false;
+    bool invisible = false;
+    bool freezeEnemies = false;
+    bool fly = false;
+    bool noclip = false;
+    bool speed = false;
+    float speedMul = 2.0f;
+    float flySpeed = 7.0f;
+    // Unlocks
+    bool unlockAll = false;
+    // Interface
+    bool customUi = false;
+    // ---- custom main-menu UI (cui*) ----
+    bool cuiEdit = false;          // editor mode (not saved)
+    int cuiSubTab = 0;             // sub-section of the Interface tab
+    // layout
+    int cuiLayout = 0;             // 0 left panel, 1 right panel, 2 centre column, 3 floating card
+    float cuiPanelW = 0.40f;       // panel width, fraction of the screen
+    float cuiOffX = 0.f, cuiOffY = 0.f;  // shift in px (1080p units)
+    float cuiScale = 1.f;          // element and text size
+    int cuiColumns = 1;            // grid columns for buttons/toggles
+    // backdrop
+    int cuiBg = 0;                 // 0 gradient, 1 solid, 2 glass, 3 none, 4 two colours, 5 aurora
+    float cuiDim = 0.30f;          // dim of the 3D scene
+    float cuiPanelAlpha = 0.92f;
+    float cuiPanelCol[3] = {0.031f, 0.035f, 0.047f};
+    float cuiGlow = 0.06f;         // accent glow at the bottom
+    bool cuiOwnAccent = false;
+    float cuiAccent[3] = {0.27f, 0.87f, 0.55f};
+    // header
+    bool cuiHeader = true, cuiTag = true, cuiCoins = true, cuiHint = true, cuiBackBtn = true;
+    int cuiHeaderAlign = 0;        // 0 left, 1 centre
+    float cuiTitleScale = 1.f;
+    std::string cuiTitle1 = "Granny", cuiTitle2 = "Legacy";
+    std::string cuiTagText = "Z E N C L I E N T   ·   E D I T I O N";
+    // elements
+    int cuiBtnStyle = 0;           // 0 card, 1 flat, 2 outline, 3 pill, 4 minimal, 5 glass, 6 gradient, 7 neon, 8 line
+    float cuiItemH = 46.f, cuiGap = 7.f, cuiRadius = 12.f, cuiItemAlpha = 0.85f;
+    int cuiAlign = 0;              // text: 0 left, 1 centre
+    bool cuiArrows = true, cuiBar = true, cuiHoverShift = true, cuiGroups = true;
+    // primary (Play / Start)
+    int cuiPrimaryPlace = 0;       // 0 pinned at the bottom, 1 top of the list, 2 in the game's order
+    int cuiPrimaryStyle = 0;       // 0 fill, 1 gradient, 2 outline, 3 neon
+    float cuiPrimaryH = 54.f;
+    bool cuiPulse = false;
+    // sub-screens & popups
+    int cuiSubMode = 0;            // screens deeper than the first: 0 list, 1 popup, 2 bottom sheet, 3 side drawer
+    int cuiPopupAnim = 0;          // 0 scale, 1 slide up, 2 spring, 3 fade, 4 from the side
+    float cuiPopupW = 560.f, cuiPopupR = 24.f, cuiPopupDim = 0.55f;
+    bool cuiPopupOutside = true;   // click outside = back / close
+    bool cuiPopupPrimaryIn = true; // Play/Start inside the popup
+    bool cuiAutoMore = false;      // settings next to a Play button go to the "More" popup
+    std::string cuiMoreLabel = "Дополнительно";
+    // animation
+    int cuiPageAnim = 0;           // 0 slide, 1 rise, 2 fade, 3 none, 4 scale, 5 bounce
+    float cuiPageSpeed = 1.f;
+    bool cuiStagger = true;
+    float cuiStaggerDelay = 0.035f;
+    // ---- extended look; the defaults draw exactly what earlier versions drew
+    bool cuiColOn[CC_Count] = {};
+    float cuiCol[CC_Count][3] = {{0.09f, 0.10f, 0.13f}, {0.16f, 0.10f, 0.28f}, {0.93f, 0.94f, 0.95f}, {1.f, 1.f, 1.f},
+                                 {0.93f, 0.94f, 0.95f}, {0.27f, 0.87f, 0.55f}, {0.27f, 0.87f, 0.55f}, {0.36f, 0.38f, 0.43f},
+                                 {0.27f, 0.87f, 0.55f}, {0.27f, 0.87f, 0.55f}, {0.27f, 0.87f, 0.55f}, {0.05f, 0.06f, 0.07f},
+                                 {0.36f, 0.38f, 0.43f}, {0.f, 0.f, 0.f}};
+    float cuiPanelCol2[3] = {0.10f, 0.05f, 0.20f};   // second colour of the two-colour backdrop
+    float cuiGradAngle = 0.f;      // degrees, 0 = top to bottom
+    float cuiGradMid = 0.5f;       // where the two colours meet
+    int cuiPattern = 0;            // 0 none, 1 dots, 2 grid, 3 diagonals
+    float cuiPatternA = 0.06f, cuiVignette = 0.f;
+    float cuiTagScale = 1.f, cuiGroupScale = 1.f, cuiHintScale = 1.f, cuiTextScale = 1.f;
+    float cuiHeaderA = 1.f, cuiTextA = 1.f, cuiToggleA = 1.f, cuiSliderA = 1.f, cuiPrimaryA = 1.f, cuiHintA = 1.f;
+    float cuiGlowK = 1.f;          // strength of every glow
+    float cuiHeaderSpeed = 1.f, cuiPanelSpeed = 1.f, cuiItemSpeed = 1.f, cuiPopupSpeed = 1.f;
+    int cuiHoverAnim = 0;          // 0 none, 1 grow, 2 lift
+    float cuiShadowA = 1.f, cuiShadowSize = 1.f, cuiItemShadow = 0.f;
+    float cuiBorderW = 1.f, cuiBorderA = 1.f;
+    float cuiPadX = 1.f, cuiTopPad = 0.f, cuiHeaderGap = 0.f, cuiTextPad = 18.f;
+    // ---- ZenClient menu
+    float menuScale = 1.f;         // whole ZenClient UI scale (fonts are rebuilt)
+    float menuW = 800.f, menuH = 580.f, menuSide = 210.f, menuRadius = 16.f;
+    float menuDim = 0.35f;         // backdrop dim while the menu is open
+    float menuBg[3] = {0.043f, 0.047f, 0.063f};
+    int menuAnim = 0;              // 0 rise, 1 slide, 2 fade, 3 none
+    int menuKey = 0;               // index into kMenuKeys (ui.cpp)
+    bool menuStatus = true;        // game state in the sidebar
+    // ---- watermark
+    int wmPos = 0;                 // 0 top centre, 1 top left, 2 top right, 3 bottom left, 4 bottom centre, 5 bottom right
+    int wmStyle = 0;               // 0 pill, 1 rectangle, 2 text only
+    bool wmName = true, wmFps = true, wmTime = false, wmCoins = false, wmStatus = false, wmDot = true;
+    bool wmDay = true;             // current day while in a run
+    std::string wmText = "ZenClient";
+    float wmScale = 1.f, wmAlpha = 0.93f;
+    bool wmFrame = false, wmGraph = false, wmBorder = true, wmTextAccent = false;
+    float wmBgCol[3] = {0.024f, 0.027f, 0.035f};
+    float wmOffX = 0.f, wmOffY = 0.f;
+    // ---- information panel, radar
+    bool hudOn = false;
+    int hudPos = 1;                // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    float hudScale = 1.f, hudAlpha = 0.85f, hudOffY = 0.f;
+    bool hudDay = true, hudEnemy = true, hudItems = true, hudCoins = false, hudCoords = false, hudMods = true;
+    bool radarOn = false, radarItems = true;
+    int radarPos = 2;
+    float radarSize = 170.f, radarRange = 20.f;
+    // ---- hidden elements
+    bool cleanScreen = false;      // hides the whole overlay except the menu itself
+    bool menuDesc = true, menuIcons = true, menuGlow = true;
+    // ---- hitboxes
+    int espBox = 0;                // 0 3D box, 1 2D box, 2 corners, 3 ellipse, 4 marker
+    float espNpcCol[3] = {1.f, 0.33f, 0.41f};
+    bool espItemAccent = true;     // items use the accent colour
+    float espItemCol[3] = {0.27f, 0.87f, 0.55f};
+    float espThick = 1.f, espFill = 0.f, espLabelScale = 1.f, espMaxDist = 70.f;
+    bool espDist = true, espTracers = false;
+    int espNpcMask = 0x7FFFFFFF;   // one bit per NPC type (index = EspEntry::type)
+    float espNpcDist = 300.f;
+    bool espNear = false;          // enemies turn red as they get closer
+    int espLabelStyle = 0;         // 0 pill, 1 text, 2 outline, 3 accent
+    bool espCatOn = false;         // items use the colour of their category
+    int espCatMask = 31;
+    float espCatCol[IT_Count][3] = {{1.f, 0.80f, 0.25f}, {0.35f, 0.75f, 1.f}, {1.f, 0.42f, 0.42f}, {0.70f, 0.52f, 1.f}, {0.75f, 0.78f, 0.84f}};
+    // ---- notifications
+    bool toastOn = true;
+    int toastPos = 0;              // 0 bottom right, 1 bottom left, 2 top right, 3 top left, 4 top centre, 5 bottom centre
+    float toastTime = 3.6f;
+    int toastAnim = 0;             // 0 slide, 1 fade, 2 scale, 3 drop
+    int toastStyle = 0;            // 0 card, 1 compact, 2 filled
+    int toastMute = 0;             // bit per ToastCat
+    int toastMax = 5;
+    float toastSpeed = 1.f, toastAlpha = 0.96f;
+    bool toastIcon = true, toastBar = true, toastColOn = false;
+    float toastCol[TK_Count][3] = {{0.47f, 0.67f, 1.f}, {0.27f, 0.87f, 0.55f}, {1.f, 0.73f, 0.28f}, {1.f, 0.40f, 0.45f}};
+    // ---- player view / world
+    bool fovOn = false;
+    float fov = 75.f;
+    bool timeOn = false;
+    float timeScale = 1.f;
+    // ---- loading
+    bool skipIntro = false;        // no "DAY N" screen / waking up in bed when a run starts or restarts
+    bool skipIntroNewDay = true;   // ...also when a new day starts after being caught
+    bool skipLoading = true;       // no 3.5 s loading screen after "Play" in the main menu (while skipIntro is on)
+    // Theme
+    float accent[3] = {0.27f, 0.87f, 0.55f};
+    float opacity = 0.95f;
+    bool animations = true;
+    float animSpeed = 1.0f;
+    int tab = 0;
+    std::string profile;           // active config name (configs\<name>.json)
+    std::string theme;             // last applied theme
+};
+
+extern Config g_cfg;
+void ConfigLoad();
+void ConfigSave();          // writes ZenClient/config.ini
+void ConfigMarkDirty();     // debounced save (render thread calls ConfigTick)
+void ConfigTick(float dt);
+void ConfigFlush();         // writes pending changes right away (the game is closing)
+
+extern std::string g_baseDir;   // ...\ZenClient\  (with trailing backslash)
+
+// Main-thread command queue (render/UI thread -> Unity thread).
+void PostMain(std::function<void()> fn);
+void RunMainQueue();
+
+// Toast notifications (any thread -> UI).
+void Toast(const std::string& text, int kind = TK_Info, int cat = TC_General);
+
+// ---------- snapshots produced by the main thread ----------
+struct EspEntry {
+    float pts[8][2];
+    bool npc;
+    std::string label;
+    float dist;
+    int type = 0;                       // NPC index or ItemCat
+};
+struct RadarDot { float x, z; bool npc; int type; float dist; };  // metres relative to the camera, z = forward
+
+enum class UiKind { Button, Toggle, Slider, Dropdown };
+struct UiElem {
+    UiKind kind;
+    uint32_t handle;      // gchandle of the Selectable
+    uintptr_t id = 0;     // stable identity (object address; IL2CPP's GC does not move objects)
+    std::string label;
+    std::string group;
+    bool on = false;
+    float value = 0, vmin = 0, vmax = 1;
+    bool whole = false;
+    int count = 0;
+    float sx = 0, sy = 0;  // screen position (for ordering)
+    bool primary = false;  // main call-to-action (Play)
+    bool external = false; // opens a game screen shown without the custom UI (Game Jolt)
+};
+
+struct Snapshot {
+    std::mutex mtx;
+    std::vector<EspEntry> esp;
+    std::vector<RadarDot> radar;
+    std::string nearName;               // closest enemy
+    float nearDist = -1.f;
+    int itemCount = 0;
+    float pos[3] = {0, 0, 0};           // player
+    int screenW = 0, screenH = 0;
+    bool inMainMenu = false;
+    bool inGame = false;
+    float coins = 0;
+    int day = 0;                        // current day of the run (0 = unknown / not in a run)
+    int dayMax = 0;                     // last day (5, or 6 with the extra day)
+    std::vector<UiElem> ui;
+    std::vector<std::string> uiTexts;   // visible informational texts (custom UI)
+    bool uiLoading = false;
+    bool uiSuspended = false;           // custom UI temporarily hidden (e.g. Game Jolt panel)
+};
+extern Snapshot g_snap;
+
+extern std::atomic<bool> g_menuOpen;
+extern std::atomic<bool> g_ready;       // il2cpp + hooks ready
+extern std::atomic<bool> g_splashSkipped;
+extern std::atomic<bool> g_overlayReady;
+extern std::atomic<bool> g_disclaimerOpen;
+extern std::atomic<bool> g_updateGate;          // a required update is on screen
+inline bool ModalOpen() { return g_disclaimerOpen || g_updateGate; }   // the game gets no input
+extern std::atomic<unsigned long long> g_escPassUntil;  // GetTickCount64 deadline: an Escape sent by the custom UI reaches the game
+extern std::atomic<bool> g_escBackRequest;   // real Escape pressed under the custom UI -> UI goes back   // startup disclaimer is on screen
+extern std::atomic<int> g_shotRequest;  // dev: screenshot request counter
+extern std::string g_shotName;
+
+// Category of an item by the English name of its object ("Car Key" -> IT_Key).
+int ItemCategory(const std::string& name);
+
+bool ConfigSetByName(const std::string& key, const std::string& value);
+void CuiResetSettings();        // custom UI settings back to defaults (rules are kept)
+
+// ---------- custom UI rules (render thread only) ----------
+enum CuiPlace { CP_Auto = 0, CP_List, CP_Pinned, CP_More, CP_Hidden };
+struct CuiElemRule {
+    int place = CP_Auto;
+    int order = 0;                 // lower = higher in the list
+    bool accent = false;           // highlighted
+    bool wide = false;             // full row in grid layouts
+    std::string orig;              // the game's label (for the rules list)
+    std::string label;             // custom label (empty = original)
+};
+struct CuiPageRule {
+    int mode = -1;                 // -1 = global setting, otherwise like Config::cuiSubMode
+    std::string title;
+};
+#include <map>
+extern std::map<std::string, CuiElemRule> g_cuiRules;   // key: hash of kind|group|label
+extern std::map<std::string, CuiPageRule> g_cuiPages;   // key: hash of the screen's main group
+
+// ---------- JSON configs (render thread) ----------
+struct ProfileInfo {
+    std::string name, modified, description, error;   // error: the file cannot be loaded
+    float accent[3] = {}, bg[3] = {}, panel[3] = {};  // thumbnail
+    int layout = 0, btnStyle = 0;
+    float radius = 12.f, opacity = 1.f;
+    bool customUi = false;
+};
+struct ConfigData {                      // a parsed config that is not applied yet
+    Config cfg;
+    std::map<std::string, CuiElemRule> rules;
+    std::map<std::string, CuiPageRule> pages;
+    std::string name, description;
+};
+struct SettingDiff { std::string key, label, a, b; };
+std::string ConfigToJson(const std::string& name, const std::string& description = "");
+bool ConfigParse(const std::string& text, ConfigData& out, std::string* err);
+bool ConfigFromJson(const std::string& text, std::string* name, std::string* err);  // applies all settings
+void ConfigCurrent(ConfigData& out);
+std::vector<SettingDiff> ConfigCompare(const ConfigData& a, const ConfigData& b);
+void ConfigResetAll();
+std::vector<ProfileInfo> ProfileList();
+bool ProfileExists(const std::string& name);
+bool ProfileRead(const std::string& name, ConfigData& out, std::string* err);
+bool ProfileSave(const std::string& name, std::string* err);              // keeps the description, backs the old file up
+bool ProfileLoad(const std::string& name, std::string* err);
+bool ProfileRename(const std::string& from, const std::string& to, std::string* err);
+bool ProfileDelete(const std::string& name);
+bool ProfileDuplicate(const std::string& name, std::string* outName, std::string* err);
+bool ProfileDescribe(const std::string& name, const std::string& description, std::string* err);
+std::vector<std::string> ProfileBackups(const std::string& name);         // newest first
+bool ProfileRestore(const std::string& name, const std::string& backup, std::string* err);
+bool ProfileImport(const std::string& text, const std::string& fallbackName, std::string* outName, std::string* err);
+std::string ProfilesFolder();
+std::string ProfileSafeName(const std::string& n);
+bool ReadFileU8(const std::string& path, std::string& out);
+bool WriteFileUtf8(const std::string& path, const std::string& data);
+std::wstring WidePath(const std::string& utf8);
+std::string Utf8Path(const std::wstring& w);
+
+// ---------- themes: the visual part of the settings (render thread) ----------
+int ThemeBuiltinCount();
+const char* ThemeBuiltinName(int i);
+bool ThemeBuiltinConfig(int i, Config& out);           // current settings with the theme applied
+void ThemeApplyBuiltin(int i);
+std::string ThemeToJson(const std::string& name);
+bool ThemeFromJson(const std::string& text, std::string* name, std::string* err);
+bool ThemeRead(const std::string& name, Config& out, std::string* err);
+std::vector<std::string> ThemeList();
+bool ThemeSave(const std::string& name, std::string* err);
+bool ThemeLoad(const std::string& name, std::string* err);
+bool ThemeDelete(const std::string& name);
+std::string ThemesFolder();
+void ThemePushUndo();                                  // call before changing the look
+bool ThemeUndo();
+size_t ThemeUndoCount();
+// Preview: the look changes on screen but nothing is written until it is accepted.
+void ThemePreviewBegin();
+void ThemePreviewEnd(bool keep);
+bool ThemePreviewActive();

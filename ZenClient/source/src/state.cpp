@@ -1,0 +1,1213 @@
+#include "state.hpp"
+#include "log.hpp"
+#include "json.hpp"
+#include <windows.h>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <algorithm>
+#include <vector>
+#include <cmath>
+#include <climits>
+#include <iterator>
+
+Config g_cfg;
+Snapshot g_snap;
+std::string g_baseDir;
+std::atomic<bool> g_menuOpen{false};
+std::atomic<bool> g_ready{false};
+std::atomic<bool> g_splashSkipped{false};
+std::atomic<bool> g_overlayReady{false};
+std::atomic<bool> g_disclaimerOpen{true};
+std::atomic<bool> g_updateGate{false};
+std::atomic<unsigned long long> g_escPassUntil{0};
+std::atomic<bool> g_escBackRequest{false};
+std::atomic<int> g_shotRequest{0};
+std::string g_shotName;
+std::map<std::string, CuiElemRule> g_cuiRules;
+std::map<std::string, CuiPageRule> g_cuiPages;
+
+static std::mutex g_qMtx;
+static std::vector<std::function<void()>> g_queue;
+
+void PostMain(std::function<void()> fn) {
+    std::lock_guard<std::mutex> lk(g_qMtx);
+    g_queue.push_back(std::move(fn));
+}
+
+void RunMainQueue() {
+    std::vector<std::function<void()>> q;
+    { std::lock_guard<std::mutex> lk(g_qMtx); q.swap(g_queue); }
+    for (auto& f : q) f();
+}
+
+// ---------------- config file ----------------
+namespace {
+// lo < hi: the value is clamped to that range when a file is loaded
+struct Entry { const char* key; char type; void* ptr; float lo = 0.f, hi = 0.f; };
+#define COL3(k, p) {k "_r", 'f', &(p)[0], 0.f, 1.f}, {k "_g", 'f', &(p)[1], 0.f, 1.f}, {k "_b", 'f', &(p)[2], 0.f, 1.f}
+#define CUICOL(k, i) {"cui_c_" k "_on", 'b', &g_cfg.cuiColOn[i]}, COL3("cui_c_" k, g_cfg.cuiCol[i])
+Entry g_entries[] = {
+    {"watermark", 'b', &g_cfg.watermark},
+    {"hitboxes", 'b', &g_cfg.hitboxes},
+    {"hitboxes_npc", 'b', &g_cfg.hbNpc},
+    {"hitboxes_items", 'b', &g_cfg.hbItems},
+    {"hitboxes_labels", 'b', &g_cfg.hbLabels},
+    {"full_bright", 'b', &g_cfg.fullBright},
+    {"fb_no_fog", 'b', &g_cfg.fbNoFog},
+    {"fb_strength", 'f', &g_cfg.fbStrength},
+    {"god", 'b', &g_cfg.god},
+    {"invisible", 'b', &g_cfg.invisible},
+    {"freeze_enemies", 'b', &g_cfg.freezeEnemies},
+    {"fly", 'b', &g_cfg.fly},
+    {"noclip", 'b', &g_cfg.noclip},
+    {"speed", 'b', &g_cfg.speed},
+    {"speed_mul", 'f', &g_cfg.speedMul},
+    {"fly_speed", 'f', &g_cfg.flySpeed},
+    {"unlock_all", 'b', &g_cfg.unlockAll},
+    {"custom_ui", 'b', &g_cfg.customUi},
+    {"accent_r", 'f', &g_cfg.accent[0]},
+    {"accent_g", 'f', &g_cfg.accent[1]},
+    {"accent_b", 'f', &g_cfg.accent[2]},
+    {"opacity", 'f', &g_cfg.opacity},
+    {"animations", 'b', &g_cfg.animations},
+    {"anim_speed", 'f', &g_cfg.animSpeed},
+    {"tab", 'i', &g_cfg.tab},
+    {"profile", 's', &g_cfg.profile},
+    // menu / watermark / esp / toasts / world
+    {"menu_scale", 'f', &g_cfg.menuScale},
+    {"menu_w", 'f', &g_cfg.menuW},
+    {"menu_h", 'f', &g_cfg.menuH},
+    {"menu_side", 'f', &g_cfg.menuSide},
+    {"menu_radius", 'f', &g_cfg.menuRadius},
+    {"menu_dim", 'f', &g_cfg.menuDim},
+    {"menu_bg_r", 'f', &g_cfg.menuBg[0]},
+    {"menu_bg_g", 'f', &g_cfg.menuBg[1]},
+    {"menu_bg_b", 'f', &g_cfg.menuBg[2]},
+    {"menu_anim", 'i', &g_cfg.menuAnim},
+    {"menu_key", 'i', &g_cfg.menuKey},
+    {"menu_status", 'b', &g_cfg.menuStatus},
+    {"wm_pos", 'i', &g_cfg.wmPos},
+    {"wm_style", 'i', &g_cfg.wmStyle},
+    {"wm_name", 'b', &g_cfg.wmName},
+    {"wm_fps", 'b', &g_cfg.wmFps},
+    {"wm_time", 'b', &g_cfg.wmTime},
+    {"wm_coins", 'b', &g_cfg.wmCoins},
+    {"wm_status", 'b', &g_cfg.wmStatus},
+    {"wm_dot", 'b', &g_cfg.wmDot},
+    {"wm_day", 'b', &g_cfg.wmDay},
+    {"wm_text", 's', &g_cfg.wmText},
+    {"wm_scale", 'f', &g_cfg.wmScale},
+    {"wm_alpha", 'f', &g_cfg.wmAlpha},
+    {"esp_box", 'i', &g_cfg.espBox},
+    {"esp_npc_r", 'f', &g_cfg.espNpcCol[0]},
+    {"esp_npc_g", 'f', &g_cfg.espNpcCol[1]},
+    {"esp_npc_b", 'f', &g_cfg.espNpcCol[2]},
+    {"esp_item_accent", 'b', &g_cfg.espItemAccent},
+    {"esp_item_r", 'f', &g_cfg.espItemCol[0]},
+    {"esp_item_g", 'f', &g_cfg.espItemCol[1]},
+    {"esp_item_b", 'f', &g_cfg.espItemCol[2]},
+    {"esp_thick", 'f', &g_cfg.espThick},
+    {"esp_fill", 'f', &g_cfg.espFill},
+    {"esp_label_scale", 'f', &g_cfg.espLabelScale},
+    {"esp_max_dist", 'f', &g_cfg.espMaxDist},
+    {"esp_dist", 'b', &g_cfg.espDist},
+    {"esp_tracers", 'b', &g_cfg.espTracers},
+    {"toast_on", 'b', &g_cfg.toastOn},
+    {"toast_pos", 'i', &g_cfg.toastPos},
+    {"toast_time", 'f', &g_cfg.toastTime},
+    {"fov_on", 'b', &g_cfg.fovOn},
+    {"fov", 'f', &g_cfg.fov},
+    {"time_on", 'b', &g_cfg.timeOn},
+    {"time_scale", 'f', &g_cfg.timeScale},
+    {"skip_intro", 'b', &g_cfg.skipIntro},
+    {"skip_intro_new_day", 'b', &g_cfg.skipIntroNewDay},
+    {"skip_loading", 'b', &g_cfg.skipLoading},
+    // custom UI
+    {"cui_subtab", 'i', &g_cfg.cuiSubTab},
+    {"cui_layout", 'i', &g_cfg.cuiLayout},
+    {"cui_panel_w", 'f', &g_cfg.cuiPanelW},
+    {"cui_off_x", 'f', &g_cfg.cuiOffX},
+    {"cui_off_y", 'f', &g_cfg.cuiOffY},
+    {"cui_scale", 'f', &g_cfg.cuiScale},
+    {"cui_columns", 'i', &g_cfg.cuiColumns},
+    {"cui_bg", 'i', &g_cfg.cuiBg},
+    {"cui_dim", 'f', &g_cfg.cuiDim},
+    {"cui_panel_alpha", 'f', &g_cfg.cuiPanelAlpha},
+    {"cui_panel_r", 'f', &g_cfg.cuiPanelCol[0]},
+    {"cui_panel_g", 'f', &g_cfg.cuiPanelCol[1]},
+    {"cui_panel_b", 'f', &g_cfg.cuiPanelCol[2]},
+    {"cui_glow", 'f', &g_cfg.cuiGlow},
+    {"cui_own_accent", 'b', &g_cfg.cuiOwnAccent},
+    {"cui_accent_r", 'f', &g_cfg.cuiAccent[0]},
+    {"cui_accent_g", 'f', &g_cfg.cuiAccent[1]},
+    {"cui_accent_b", 'f', &g_cfg.cuiAccent[2]},
+    {"cui_header", 'b', &g_cfg.cuiHeader},
+    {"cui_tag", 'b', &g_cfg.cuiTag},
+    {"cui_coins", 'b', &g_cfg.cuiCoins},
+    {"cui_hint", 'b', &g_cfg.cuiHint},
+    {"cui_back_btn", 'b', &g_cfg.cuiBackBtn},
+    {"cui_header_align", 'i', &g_cfg.cuiHeaderAlign},
+    {"cui_title_scale", 'f', &g_cfg.cuiTitleScale},
+    {"cui_title1", 's', &g_cfg.cuiTitle1},
+    {"cui_title2", 's', &g_cfg.cuiTitle2},
+    {"cui_tag_text", 's', &g_cfg.cuiTagText},
+    {"cui_btn_style", 'i', &g_cfg.cuiBtnStyle},
+    {"cui_item_h", 'f', &g_cfg.cuiItemH},
+    {"cui_gap", 'f', &g_cfg.cuiGap},
+    {"cui_radius", 'f', &g_cfg.cuiRadius},
+    {"cui_item_alpha", 'f', &g_cfg.cuiItemAlpha},
+    {"cui_align", 'i', &g_cfg.cuiAlign},
+    {"cui_arrows", 'b', &g_cfg.cuiArrows},
+    {"cui_bar", 'b', &g_cfg.cuiBar},
+    {"cui_hover_shift", 'b', &g_cfg.cuiHoverShift},
+    {"cui_groups", 'b', &g_cfg.cuiGroups},
+    {"cui_primary_place", 'i', &g_cfg.cuiPrimaryPlace},
+    {"cui_primary_style", 'i', &g_cfg.cuiPrimaryStyle},
+    {"cui_primary_h", 'f', &g_cfg.cuiPrimaryH},
+    {"cui_pulse", 'b', &g_cfg.cuiPulse},
+    {"cui_sub_mode", 'i', &g_cfg.cuiSubMode},
+    {"cui_popup_anim", 'i', &g_cfg.cuiPopupAnim},
+    {"cui_popup_w", 'f', &g_cfg.cuiPopupW},
+    {"cui_popup_r", 'f', &g_cfg.cuiPopupR},
+    {"cui_popup_dim", 'f', &g_cfg.cuiPopupDim},
+    {"cui_popup_outside", 'b', &g_cfg.cuiPopupOutside},
+    {"cui_popup_primary_in", 'b', &g_cfg.cuiPopupPrimaryIn},
+    {"cui_auto_more", 'b', &g_cfg.cuiAutoMore},
+    {"cui_more_label", 's', &g_cfg.cuiMoreLabel},
+    {"cui_page_anim", 'i', &g_cfg.cuiPageAnim},
+    {"cui_page_speed", 'f', &g_cfg.cuiPageSpeed},
+    {"cui_stagger", 'b', &g_cfg.cuiStagger},
+    {"cui_stagger_delay", 'f', &g_cfg.cuiStaggerDelay},
+    // extended look
+    CUICOL("button", CC_Button), CUICOL("button2", CC_Button2), CUICOL("text", CC_Text), CUICOL("border", CC_Border),
+    CUICOL("title", CC_Title), CUICOL("title2", CC_Title2), CUICOL("tag", CC_Tag), CUICOL("group", CC_Group),
+    CUICOL("toggle", CC_Toggle), CUICOL("slider", CC_Slider), CUICOL("primary", CC_Primary),
+    CUICOL("primary_text", CC_PrimaryText), CUICOL("hint", CC_Hint), CUICOL("shadow", CC_Shadow),
+    COL3("cui_panel2", g_cfg.cuiPanelCol2),
+    {"cui_grad_angle", 'f', &g_cfg.cuiGradAngle, 0.f, 360.f},
+    {"cui_grad_mid", 'f', &g_cfg.cuiGradMid, 0.05f, 0.95f},
+    {"cui_pattern", 'i', &g_cfg.cuiPattern, 0, 3},
+    {"cui_pattern_a", 'f', &g_cfg.cuiPatternA, 0.f, 0.4f},
+    {"cui_vignette", 'f', &g_cfg.cuiVignette, 0.f, 1.f},
+    {"cui_tag_scale", 'f', &g_cfg.cuiTagScale, 0.6f, 2.f},
+    {"cui_group_scale", 'f', &g_cfg.cuiGroupScale, 0.6f, 2.f},
+    {"cui_hint_scale", 'f', &g_cfg.cuiHintScale, 0.6f, 2.f},
+    {"cui_text_scale", 'f', &g_cfg.cuiTextScale, 0.6f, 1.6f},
+    {"cui_header_a", 'f', &g_cfg.cuiHeaderA, 0.1f, 1.f},
+    {"cui_text_a", 'f', &g_cfg.cuiTextA, 0.2f, 1.f},
+    {"cui_toggle_a", 'f', &g_cfg.cuiToggleA, 0.1f, 1.f},
+    {"cui_slider_a", 'f', &g_cfg.cuiSliderA, 0.1f, 1.f},
+    {"cui_primary_a", 'f', &g_cfg.cuiPrimaryA, 0.1f, 1.f},
+    {"cui_hint_a", 'f', &g_cfg.cuiHintA, 0.f, 1.f},
+    {"cui_glow_k", 'f', &g_cfg.cuiGlowK, 0.f, 3.f},
+    {"cui_header_speed", 'f', &g_cfg.cuiHeaderSpeed, 0.2f, 3.f},
+    {"cui_panel_speed", 'f', &g_cfg.cuiPanelSpeed, 0.2f, 3.f},
+    {"cui_item_speed", 'f', &g_cfg.cuiItemSpeed, 0.2f, 3.f},
+    {"cui_popup_speed", 'f', &g_cfg.cuiPopupSpeed, 0.2f, 3.f},
+    {"cui_hover_anim", 'i', &g_cfg.cuiHoverAnim, 0, 2},
+    {"cui_shadow_a", 'f', &g_cfg.cuiShadowA, 0.f, 2.f},
+    {"cui_shadow_size", 'f', &g_cfg.cuiShadowSize, 0.2f, 3.f},
+    {"cui_item_shadow", 'f', &g_cfg.cuiItemShadow, 0.f, 1.f},
+    {"cui_border_w", 'f', &g_cfg.cuiBorderW, 0.f, 4.f},
+    {"cui_border_a", 'f', &g_cfg.cuiBorderA, 0.f, 3.f},
+    {"cui_pad_x", 'f', &g_cfg.cuiPadX, 0.2f, 2.f},
+    {"cui_top_pad", 'f', &g_cfg.cuiTopPad, -60.f, 300.f},
+    {"cui_header_gap", 'f', &g_cfg.cuiHeaderGap, 0.f, 120.f},
+    {"cui_text_pad", 'f', &g_cfg.cuiTextPad, 6.f, 60.f},
+    // watermark, information panel, radar, hidden elements
+    {"wm_frame", 'b', &g_cfg.wmFrame},
+    {"wm_graph", 'b', &g_cfg.wmGraph},
+    {"wm_border", 'b', &g_cfg.wmBorder},
+    {"wm_text_accent", 'b', &g_cfg.wmTextAccent},
+    COL3("wm_bg", g_cfg.wmBgCol),
+    {"wm_off_x", 'f', &g_cfg.wmOffX, -900.f, 900.f},
+    {"wm_off_y", 'f', &g_cfg.wmOffY, -500.f, 500.f},
+    {"hud_on", 'b', &g_cfg.hudOn},
+    {"hud_pos", 'i', &g_cfg.hudPos, 0, 3},
+    {"hud_scale", 'f', &g_cfg.hudScale, 0.7f, 1.8f},
+    {"hud_alpha", 'f', &g_cfg.hudAlpha, 0.f, 1.f},
+    {"hud_off_y", 'f', &g_cfg.hudOffY, 0.f, 600.f},
+    {"hud_day", 'b', &g_cfg.hudDay},
+    {"hud_enemy", 'b', &g_cfg.hudEnemy},
+    {"hud_items", 'b', &g_cfg.hudItems},
+    {"hud_coins", 'b', &g_cfg.hudCoins},
+    {"hud_coords", 'b', &g_cfg.hudCoords},
+    {"hud_mods", 'b', &g_cfg.hudMods},
+    {"radar_on", 'b', &g_cfg.radarOn},
+    {"radar_items", 'b', &g_cfg.radarItems},
+    {"radar_pos", 'i', &g_cfg.radarPos, 0, 3},
+    {"radar_size", 'f', &g_cfg.radarSize, 100.f, 360.f},
+    {"radar_range", 'f', &g_cfg.radarRange, 5.f, 80.f},
+    {"clean_screen", 'b', &g_cfg.cleanScreen},
+    {"menu_desc", 'b', &g_cfg.menuDesc},
+    {"menu_icons", 'b', &g_cfg.menuIcons},
+    {"menu_glow", 'b', &g_cfg.menuGlow},
+    // hitboxes
+    {"esp_npc_mask", 'i', &g_cfg.espNpcMask},
+    {"esp_npc_dist", 'f', &g_cfg.espNpcDist, 5.f, 300.f},
+    {"esp_near", 'b', &g_cfg.espNear},
+    {"esp_label_style", 'i', &g_cfg.espLabelStyle, 0, 3},
+    {"esp_cat_on", 'b', &g_cfg.espCatOn},
+    {"esp_cat_mask", 'i', &g_cfg.espCatMask, 0, 31},
+    COL3("esp_cat_key", g_cfg.espCatCol[IT_Key]), COL3("esp_cat_tool", g_cfg.espCatCol[IT_Tool]),
+    COL3("esp_cat_weapon", g_cfg.espCatCol[IT_Weapon]), COL3("esp_cat_part", g_cfg.espCatCol[IT_Part]),
+    COL3("esp_cat_other", g_cfg.espCatCol[IT_Other]),
+    // notifications
+    {"toast_anim", 'i', &g_cfg.toastAnim, 0, 3},
+    {"toast_style", 'i', &g_cfg.toastStyle, 0, 2},
+    {"toast_mute", 'i', &g_cfg.toastMute, 0, 31},
+    {"toast_max", 'i', &g_cfg.toastMax, 1, 8},
+    {"toast_speed", 'f', &g_cfg.toastSpeed, 0.3f, 3.f},
+    {"toast_alpha", 'f', &g_cfg.toastAlpha, 0.3f, 1.f},
+    {"toast_icon", 'b', &g_cfg.toastIcon},
+    {"toast_bar", 'b', &g_cfg.toastBar},
+    {"toast_col_on", 'b', &g_cfg.toastColOn},
+    COL3("toast_info", g_cfg.toastCol[TK_Info]), COL3("toast_ok", g_cfg.toastCol[TK_Success]),
+    COL3("toast_warn", g_cfg.toastCol[TK_Warning]), COL3("toast_err", g_cfg.toastCol[TK_Error]),
+    {"theme", 's', &g_cfg.theme},
+};
+// The same setting inside another Config object.
+void* In(Config& c, const Entry& e) { return (char*)&c + ((char*)e.ptr - (char*)&g_cfg); }
+const void* In(const Config& c, const Entry& e) { return (const char*)&c + ((char*)e.ptr - (char*)&g_cfg); }
+void CopyEntry(Config& dst, const Config& src, const Entry& e) {
+    if (e.type == 'b') *static_cast<bool*>(In(dst, e)) = *static_cast<const bool*>(In(src, e));
+    else if (e.type == 'f') *static_cast<float*>(In(dst, e)) = *static_cast<const float*>(In(src, e));
+    else if (e.type == 's') *static_cast<std::string*>(In(dst, e)) = *static_cast<const std::string*>(In(src, e));
+    else *static_cast<int*>(In(dst, e)) = *static_cast<const int*>(In(src, e));
+}
+void SetEntry(const Entry& e, const char* v) {
+    if (e.type == 'b') *static_cast<bool*>(e.ptr) = atoi(v) != 0;
+    else if (e.type == 'f') *static_cast<float*>(e.ptr) = (float)atof(v);
+    else if (e.type == 's') *static_cast<std::string*>(e.ptr) = v;
+    else *static_cast<int*>(e.ptr) = atoi(v);
+}
+std::string Clean(const std::string& s) {  // one line, no field separators
+    std::string o;
+    for (char c : s) o += (c == '\n' || c == '\r' || c == '|') ? '/' : c;
+    return o;
+}
+// "a|b|c" -> fields; the last field keeps the rest of the line
+std::vector<std::string> Split(const std::string& s, size_t n) {
+    std::vector<std::string> out;
+    size_t p = 0;
+    while (out.size() + 1 < n) {
+        size_t q = s.find('|', p);
+        if (q == std::string::npos) break;
+        out.push_back(s.substr(p, q - p));
+        p = q + 1;
+    }
+    out.push_back(s.substr(p));
+    while (out.size() < n) out.emplace_back();
+    return out;
+}
+float g_dirtyTimer = -1.f;
+std::wstring W(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    if (!w.empty() && w.back() == L'\0') w.pop_back();
+    return w;
+}
+}
+
+// Keeps every value inside the range the UI allows (config files can be edited by hand).
+static void ConfigSanitize(Config& c) {
+    // written so that NaN fails every check
+    if (!(c.speedMul >= 1.1f && c.speedMul <= 6.f)) c.speedMul = 2.f;
+    if (!(c.flySpeed >= 1.f && c.flySpeed <= 40.f)) c.flySpeed = 7.f;
+    if (!(c.opacity >= 0.5f && c.opacity <= 1.f)) c.opacity = 0.95f;
+    if (!(c.animSpeed >= 0.25f && c.animSpeed <= 3.f)) c.animSpeed = 1.f;
+    if (!(c.fbStrength >= 0.1f && c.fbStrength <= 3.f)) c.fbStrength = 1.f;
+    for (float& x : c.accent) if (!(x >= 0 && x <= 1)) x = 0.5f;
+    if (c.tab < 0 || c.tab > 8) c.tab = 0;
+    for (auto& e : g_entries) {
+        if (!(e.lo < e.hi)) continue;
+        if (e.type == 'f') { float& v = *static_cast<float*>(In(c, e)); v = v == v ? std::clamp(v, e.lo, e.hi) : e.lo; }
+        else if (e.type == 'i') { int& v = *static_cast<int*>(In(c, e)); v = std::clamp(v, (int)e.lo, (int)e.hi); }
+    }
+    {
+        auto clampi = [](int& v, int lo, int hi) { v = std::clamp(v, lo, hi); };
+        auto clampf = [](float& v, float lo, float hi) { if (!(v >= lo && v <= hi)) v = std::clamp(v == v ? v : lo, lo, hi); };
+        clampi(c.cuiSubTab, 0, 8); clampi(c.cuiLayout, 0, 3); clampi(c.cuiColumns, 1, 4); clampi(c.cuiBg, 0, 5);
+        clampi(c.cuiHeaderAlign, 0, 1); clampi(c.cuiBtnStyle, 0, 8); clampi(c.cuiAlign, 0, 1);
+        clampi(c.cuiPrimaryPlace, 0, 2); clampi(c.cuiPrimaryStyle, 0, 3); clampi(c.cuiSubMode, 0, 3);
+        clampi(c.cuiPopupAnim, 0, 4); clampi(c.cuiPageAnim, 0, 5);
+        clampf(c.cuiPanelW, 0.2f, 1.f); clampf(c.cuiOffX, -800.f, 800.f); clampf(c.cuiOffY, -400.f, 400.f);
+        clampf(c.cuiScale, 0.6f, 1.6f); clampf(c.cuiDim, 0.f, 1.f); clampf(c.cuiPanelAlpha, 0.f, 1.f);
+        clampf(c.cuiGlow, 0.f, 0.4f); clampf(c.cuiTitleScale, 0.3f, 1.6f); clampf(c.cuiItemH, 30.f, 90.f);
+        clampf(c.cuiGap, 0.f, 30.f); clampf(c.cuiRadius, 0.f, 45.f); clampf(c.cuiItemAlpha, 0.f, 1.f);
+        clampf(c.cuiPrimaryH, 36.f, 110.f); clampf(c.cuiPopupW, 340.f, 1400.f); clampf(c.cuiPopupR, 0.f, 48.f);
+        clampf(c.cuiPopupDim, 0.f, 0.95f); clampf(c.cuiPageSpeed, 0.3f, 3.f); clampf(c.cuiStaggerDelay, 0.f, 0.15f);
+        for (float& x : c.cuiPanelCol) clampf(x, 0.f, 1.f);
+        for (float& x : c.cuiAccent) clampf(x, 0.f, 1.f);
+        clampf(c.menuScale, 0.7f, 1.5f); clampf(c.menuW, 640.f, 1300.f); clampf(c.menuH, 440.f, 950.f);
+        clampf(c.menuSide, 150.f, 300.f); clampf(c.menuRadius, 0.f, 32.f); clampf(c.menuDim, 0.f, 0.9f);
+        for (float& x : c.menuBg) clampf(x, 0.f, 1.f);
+        clampi(c.menuAnim, 0, 3); clampi(c.menuKey, 0, 8); clampi(c.wmPos, 0, 5); clampi(c.wmStyle, 0, 2);
+        clampf(c.wmScale, 0.6f, 2.f); clampf(c.wmAlpha, 0.2f, 1.f); clampi(c.espBox, 0, 4);
+        for (float& x : c.espNpcCol) clampf(x, 0.f, 1.f);
+        for (float& x : c.espItemCol) clampf(x, 0.f, 1.f);
+        clampf(c.espThick, 0.5f, 4.f); clampf(c.espFill, 0.f, 0.5f); clampf(c.espLabelScale, 0.6f, 2.f);
+        clampf(c.espMaxDist, 10.f, 300.f); clampi(c.toastPos, 0, 5); clampf(c.toastTime, 1.f, 10.f);
+        clampf(c.fov, 40.f, 130.f); clampf(c.timeScale, 0.1f, 3.f);
+    }
+}
+
+void ConfigLoad() {
+    FILE* f = _wfopen(W(g_baseDir + "config.ini").c_str(), L"r");
+    if (!f) { LOG("config: none, defaults"); return; }
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        size_t len = strlen(line);
+        while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
+        char* eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        const char* k = line;
+        const char* v = eq + 1;
+        if (!strncmp(k, "el.", 3)) {
+            auto fl = Split(v, 5);
+            CuiElemRule r;
+            r.place = std::clamp(atoi(fl[0].c_str()), 0, (int)CP_Hidden);
+            r.order = atoi(fl[1].c_str());
+            int bits = atoi(fl[2].c_str());
+            r.accent = bits & 1; r.wide = (bits & 2) != 0;
+            r.orig = fl[3]; r.label = fl[4];
+            g_cuiRules[k + 3] = r;
+            continue;
+        }
+        if (!strncmp(k, "pg.", 3)) {
+            auto fl = Split(v, 2);
+            CuiPageRule r;
+            r.mode = std::clamp(atoi(fl[0].c_str()), -1, 3);
+            r.title = fl[1];
+            g_cuiPages[k + 3] = r;
+            continue;
+        }
+        for (auto& e : g_entries) if (strcmp(e.key, k) == 0) SetEntry(e, v);
+    }
+    fclose(f);
+    ConfigSanitize(g_cfg);
+    LOG("config loaded");
+}
+
+void ConfigSave() {
+    std::string tmp = g_baseDir + "config.ini.tmp";
+    FILE* f = _wfopen(W(tmp).c_str(), L"w");
+    if (!f) return;
+    fprintf(f, "; ZenClient settings (saved automatically)\n");
+    for (auto& e : g_entries) {
+        if (e.type == 'b') fprintf(f, "%s=%d\n", e.key, *static_cast<bool*>(e.ptr) ? 1 : 0);
+        else if (e.type == 'f') fprintf(f, "%s=%.4f\n", e.key, *static_cast<float*>(e.ptr));
+        else if (e.type == 's') fprintf(f, "%s=%s\n", e.key, Clean(*static_cast<std::string*>(e.ptr)).c_str());
+        else fprintf(f, "%s=%d\n", e.key, *static_cast<int*>(e.ptr));
+    }
+    fprintf(f, "; custom UI rules: el.<id>=place|order|flags|original|label, pg.<id>=mode|title\n");
+    for (auto& [k, r] : g_cuiRules)
+        fprintf(f, "el.%s=%d|%d|%d|%s|%s\n", k.c_str(), r.place, r.order, (r.accent ? 1 : 0) | (r.wide ? 2 : 0), Clean(r.orig).c_str(), Clean(r.label).c_str());
+    for (auto& [k, r] : g_cuiPages)
+        fprintf(f, "pg.%s=%d|%s\n", k.c_str(), r.mode, Clean(r.title).c_str());
+    bool ok = fflush(f) == 0 && !ferror(f);
+    ok = fclose(f) == 0 && ok;
+    if (!ok) { DeleteFileW(W(tmp).c_str()); LOG("config: write failed, the previous file is kept"); return; }
+    MoveFileExW(W(tmp).c_str(), W(g_baseDir + "config.ini").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+}
+
+void ConfigMarkDirty() { g_dirtyTimer = 0.6f; }
+int ItemCategory(const std::string& name) {
+    std::string n;
+    for (char c : name) if (isalpha((unsigned char)c)) n += (char)tolower((unsigned char)c);
+    static const struct { const char* word; int cat; } words[] = {   // first match wins
+        {"keyboard", IT_Other}, {"spidermeat", IT_Other}, {"meat", IT_Other},
+        {"shotgun", IT_Weapon}, {"crossbow", IT_Weapon}, {"slingshot", IT_Weapon}, {"baton", IT_Weapon}, {"arrow", IT_Weapon}, {"dart", IT_Weapon},
+        {"ammo", IT_Weapon}, {"bullet", IT_Weapon}, {"shell", IT_Weapon}, {"pepper", IT_Weapon}, {"grenade", IT_Weapon}, {"gun", IT_Weapon}, {"freeze", IT_Weapon},
+        {"key", IT_Key}, {"padlockcode", IT_Key}, {"keycard", IT_Key},
+        {"plier", IT_Tool}, {"cutter", IT_Tool}, {"hammer", IT_Tool}, {"screwdriver", IT_Tool}, {"wrench", IT_Tool}, {"crowbar", IT_Tool},
+        {"remote", IT_Tool}, {"crank", IT_Tool}, {"winch", IT_Tool}, {"handle", IT_Tool}, {"saw", IT_Tool}, {"axe", IT_Tool},
+        {"battery", IT_Part}, {"engine", IT_Part}, {"spark", IT_Part}, {"gasoline", IT_Part}, {"cogwheel", IT_Part}, {"fuse", IT_Part}, {"coil", IT_Part},
+        {"robo", IT_Part}, {"stabilizer", IT_Part}, {"plank", IT_Part}, {"part", IT_Part}, {"wheel", IT_Part}};
+    for (auto& w : words) if (n.find(w.word) != std::string::npos) return w.cat;
+    return IT_Other;
+}void ConfigTick(float dt) {
+    if (g_dirtyTimer < 0 || ThemePreviewActive()) return;   // a preview is never written
+    g_dirtyTimer -= dt;
+    if (g_dirtyTimer < 0) ConfigSave();
+}
+
+void ConfigFlush() {
+    if (ThemePreviewActive()) ThemePreviewEnd(false);
+    if (g_dirtyTimer < 0) return;
+    g_dirtyTimer = -1.f;
+    ConfigSave();
+}
+
+bool ConfigSetByName(const std::string& key, const std::string& value) {
+    if (key == "cui_edit") { g_cfg.cuiEdit = atoi(value.c_str()) != 0; return true; }  // not saved
+    for (auto& e : g_entries) {
+        if (key != e.key) continue;
+        SetEntry(e, value.c_str());
+        ConfigMarkDirty();
+        return true;
+    }
+    return false;
+}
+
+void CuiResetSettings() {
+    if (ThemePreviewActive()) ThemePreviewEnd(true);
+    Config d;
+    bool on = g_cfg.customUi, edit = g_cfg.cuiEdit;
+    int sub = g_cfg.cuiSubTab;
+    for (auto& e : g_entries) {
+        if (strncmp(e.key, "cui_", 4) != 0) continue;
+        void* src = (char*)&d + ((char*)e.ptr - (char*)&g_cfg);
+        if (e.type == 'b') *static_cast<bool*>(e.ptr) = *static_cast<bool*>(src);
+        else if (e.type == 'f') *static_cast<float*>(e.ptr) = *static_cast<float*>(src);
+        else if (e.type == 's') *static_cast<std::string*>(e.ptr) = *static_cast<std::string*>(src);
+        else *static_cast<int*>(e.ptr) = *static_cast<int*>(src);
+    }
+    g_cfg.customUi = on; g_cfg.cuiEdit = edit; g_cfg.cuiSubTab = sub;
+    ConfigMarkDirty();
+}
+
+// ======================================================================== JSON configs
+namespace {
+std::string U8(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+// keys that describe the UI session rather than settings
+bool NotInProfile(const char* k) { return !strcmp(k, "tab") || !strcmp(k, "cui_subtab") || !strcmp(k, "profile"); }
+
+std::string ProfilesDir() { return g_baseDir + "configs\\"; }
+std::string SafeName(std::string n) {
+    std::string o;
+    for (char c : n) if (!strchr("\\/:*?\"<>|", c) && (unsigned char)c >= 0x20) o += c;
+    while (!o.empty() && (o.back() == ' ' || o.back() == '.')) o.pop_back();
+    while (!o.empty() && o.front() == ' ') o.erase(o.begin());
+    if (o.size() > 60) o.resize(60);
+    return o;
+}
+std::string ProfilePath(const std::string& name) { return ProfilesDir() + name + ".json"; }
+}  // namespace
+std::wstring WidePath(const std::string& s) { return W(s); }
+std::string Utf8Path(const std::wstring& w) { return U8(w); }
+namespace {
+bool WriteFileU8(const std::string& path, const std::string& data) {
+    std::string tmp = path + ".tmp";
+    FILE* f = _wfopen(W(tmp).c_str(), L"wb");
+    if (!f) return false;
+    bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
+    ok = fclose(f) == 0 && ok;
+    if (!ok) { DeleteFileW(W(tmp).c_str()); return false; }
+    return MoveFileExW(W(tmp).c_str(), W(path).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+}  // namespace
+
+bool ReadFileU8(const std::string& path, std::string& out) {
+    FILE* f = _wfopen(W(path).c_str(), L"rb");
+    if (!f) return false;
+    out.clear();
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() < 4 * 1024 * 1024) out.append(buf, n);
+    fclose(f);
+    if (out.size() >= 3 && (unsigned char)out[0] == 0xEF && (unsigned char)out[1] == 0xBB && (unsigned char)out[2] == 0xBF) out.erase(0, 3);
+    return true;
+}
+bool WriteFileUtf8(const std::string& path, const std::string& data) { return WriteFileU8(path, data); }
+
+std::string ConfigToJson(const std::string& name, const std::string& description) {
+    std::string o = "{\n  \"zenclient\": 1,\n  \"name\": ";
+    JStr(o, name);
+    if (!description.empty()) { o += ",\n  \"description\": "; JStr(o, description); }
+    o += ",\n  \"settings\": {";
+    bool first = true;
+    char num[64];
+    for (auto& e : g_entries) {
+        if (NotInProfile(e.key)) continue;
+        o += first ? "\n    " : ",\n    ";
+        first = false;
+        JStr(o, e.key);
+        o += ": ";
+        if (e.type == 'b') o += *static_cast<bool*>(e.ptr) ? "true" : "false";
+        else if (e.type == 'f') { snprintf(num, sizeof num, "%.4f", *static_cast<float*>(e.ptr)); o += num; }
+        else if (e.type == 's') JStr(o, *static_cast<std::string*>(e.ptr));
+        else { snprintf(num, sizeof num, "%d", *static_cast<int*>(e.ptr)); o += num; }
+    }
+    o += "\n  },\n  \"ui_rules\": {";
+    first = true;
+    for (auto& [k, r] : g_cuiRules) {
+        o += first ? "\n    " : ",\n    ";
+        first = false;
+        JStr(o, k);
+        snprintf(num, sizeof num, ": {\"place\": %d, \"order\": %d, ", r.place, r.order);
+        o += num;
+        o += std::string("\"accent\": ") + (r.accent ? "true" : "false") + ", \"wide\": " + (r.wide ? "true" : "false") + ", \"orig\": ";
+        JStr(o, r.orig);
+        o += ", \"label\": ";
+        JStr(o, r.label);
+        o += "}";
+    }
+    o += first ? "}" : "\n  }";
+    o += ",\n  \"ui_screens\": {";
+    first = true;
+    for (auto& [k, r] : g_cuiPages) {
+        o += first ? "\n    " : ",\n    ";
+        first = false;
+        JStr(o, k);
+        snprintf(num, sizeof num, ": {\"mode\": %d, \"title\": ", r.mode);
+        o += num;
+        JStr(o, r.title);
+        o += "}";
+    }
+    o += first ? "}" : "\n  }";
+    o += "\n}\n";
+    return o;
+}
+
+static int JInt(const JVal* v, int def, int lo, int hi) {
+    return v && v->t == JVal::Num && v->n == v->n ? (int)std::lround(std::clamp(v->n, (double)lo, (double)hi)) : def;
+}
+
+// Reads the settings listed in the file; everything else keeps the value already in cfg.
+static int ReadSettings(const JVal& st, Config& cfg, bool (*skip)(const char*)) {
+    int n = 0;
+    for (auto& e : g_entries) {
+        if (skip(e.key)) continue;
+        const JVal* v = st.Get(e.key);
+        if (!v) continue;
+        void* p = In(cfg, e);
+        switch (e.type) {
+        case 'b': if (v->t == JVal::Bool) *static_cast<bool*>(p) = v->b; else if (v->t == JVal::Num) *static_cast<bool*>(p) = v->n != 0; else continue; break;
+        case 'f': if (v->t != JVal::Num) continue; *static_cast<float*>(p) = (float)std::clamp(v->n, -1e6, 1e6); break;
+        case 'i': if (v->t != JVal::Num) continue; *static_cast<int*>(p) = JInt(v, 0, INT_MIN, INT_MAX); break;
+        case 's': if (v->t != JVal::Str) continue; *static_cast<std::string*>(p) = v->s.substr(0, 1000); break;
+        }
+        ++n;
+    }
+    return n;
+}
+
+static bool ParseRoot(const std::string& text, JVal& root, std::string* err) {
+    JParser ps{text.data(), text.data() + text.size(), {}};
+    if (!ps.Value(root)) { if (err) *err = "Ошибка JSON: " + ps.err; return false; }
+    return true;
+}
+
+// Parses without touching the current settings. Settings missing in the file are at their defaults, so a
+// config always looks the same.
+bool ConfigParse(const std::string& text, ConfigData& out, std::string* err) {
+    JVal root;
+    if (!ParseRoot(text, root, err)) return false;
+    const JVal* st = root.t == JVal::Obj ? root.Get("settings") : nullptr;
+    if (!st || st->t != JVal::Obj) { if (err) *err = "Это не конфиг ZenClient (нет раздела settings)"; return false; }
+    if (root.Get("zenclient_theme")) { if (err) *err = "Это тема, а не конфиг: импортируйте её во вкладке «Тема»"; return false; }
+    out = ConfigData{};
+    ReadSettings(*st, out.cfg, NotInProfile);
+    auto str = [](const JVal& o, const char* k) { const JVal* x = o.Get(k); return x && x->t == JVal::Str ? x->s : std::string(); };
+    auto flag = [](const JVal& o, const char* k) { const JVal* x = o.Get(k); return x && x->t == JVal::Bool && x->b; };
+    if (const JVal* rr = root.Get("ui_rules"); rr && rr->t == JVal::Obj) {
+        for (auto& [k, v] : rr->o) {
+            if (v.t != JVal::Obj) continue;
+            CuiElemRule r;
+            r.place = JInt(v.Get("place"), 0, 0, (int)CP_Hidden);
+            r.order = JInt(v.Get("order"), 0, -1000, 1000);
+            r.accent = flag(v, "accent"); r.wide = flag(v, "wide");
+            r.orig = str(v, "orig"); r.label = str(v, "label");
+            out.rules[k] = r;
+        }
+    }
+    if (const JVal* rp = root.Get("ui_screens"); rp && rp->t == JVal::Obj) {
+        for (auto& [k, v] : rp->o) {
+            if (v.t != JVal::Obj) continue;
+            CuiPageRule r;
+            r.mode = JInt(v.Get("mode"), -1, -1, 3);
+            r.title = str(v, "title");
+            out.pages[k] = r;
+        }
+    }
+    ConfigSanitize(out.cfg);
+    out.name = str(root, "name");
+    out.description = str(root, "description").substr(0, 400);
+    return true;
+}
+
+static void ApplyConfig(const ConfigData& d) {
+    for (auto& e : g_entries) if (!NotInProfile(e.key)) CopyEntry(g_cfg, d.cfg, e);
+    g_cuiRules = d.rules;
+    g_cuiPages = d.pages;
+    ConfigMarkDirty();
+}
+
+bool ConfigFromJson(const std::string& text, std::string* name, std::string* err) {
+    ConfigData d;
+    if (!ConfigParse(text, d, err)) return false;
+    if (ThemePreviewActive()) ThemePreviewEnd(false);
+    ApplyConfig(d);
+    if (name) *name = d.name;
+    LOG("config json applied: %zu rules, %zu screens", d.rules.size(), d.pages.size());
+    return true;
+}
+
+void ConfigCurrent(ConfigData& out) {
+    out = ConfigData{};
+    out.cfg = g_cfg;
+    out.rules = g_cuiRules;
+    out.pages = g_cuiPages;
+}
+
+// ---------------- comparison
+static std::string EntryText(const Config& c, const Entry& e) {
+    char b[40];
+    if (e.type == 'b') return *static_cast<const bool*>(In(c, e)) ? "вкл" : "выкл";
+    if (e.type == 's') return *static_cast<const std::string*>(In(c, e));
+    if (e.type == 'i') { snprintf(b, sizeof b, "%d", *static_cast<const int*>(In(c, e))); return b; }
+    snprintf(b, sizeof b, "%.2f", *static_cast<const float*>(In(c, e)));
+    return b;
+}
+static bool EntryEqual(const Config& a, const Config& b, const Entry& e) {
+    if (e.type == 'f') return std::fabs(*static_cast<const float*>(In(a, e)) - *static_cast<const float*>(In(b, e))) < 0.0006f;
+    return EntryText(a, e) == EntryText(b, e);
+}
+static std::string SettingLabel(const std::string& key) {
+    static const std::map<std::string, const char*> exact = {
+        {"watermark", "Водяной знак"}, {"hitboxes", "Хитбоксы"}, {"hitboxes_npc", "Хитбоксы: NPC"}, {"hitboxes_items", "Хитбоксы: предметы"},
+        {"hitboxes_labels", "Хитбоксы: подписи"}, {"full_bright", "Full Bright"}, {"fb_no_fog", "Full Bright: без тумана"},
+        {"fb_strength", "Full Bright: яркость"}, {"god", "God Mode"}, {"invisible", "Невидимость"}, {"freeze_enemies", "Заморозка врагов"},
+        {"fly", "Полёт"}, {"noclip", "Noclip"}, {"speed", "Ускорение"}, {"speed_mul", "Множитель скорости"}, {"fly_speed", "Скорость полёта"},
+        {"unlock_all", "Открыть все предметы"}, {"custom_ui", "Кастомный интерфейс"}, {"opacity", "Непрозрачность меню"},
+        {"animations", "Анимации"}, {"anim_speed", "Скорость анимаций"}, {"fov_on", "Свой угол обзора"}, {"fov", "Угол обзора"},
+        {"time_on", "Скорость времени"}, {"time_scale", "Множитель времени"}, {"skip_intro", "Быстрый старт"},
+        {"skip_intro_new_day", "Быстрый старт: новый день"}, {"skip_loading", "Без экрана загрузки"}, {"theme", "Тема"},
+        {"menu_key", "Клавиша меню"}, {"menu_scale", "Масштаб меню"}, {"clean_screen", "Чистый экран"}, {"toast_on", "Уведомления"},
+        {"hud_on", "Информационная панель"}, {"radar_on", "Радар"}, {"accent", "Акцентный цвет"}};
+    if (auto it = exact.find(key); it != exact.end()) return it->second;
+    static const std::pair<const char*, const char*> prefix[] = {{"cui_", "Интерфейс"}, {"accent_", "Акцент"}, {"menu_", "Меню"}, {"wm_", "Водяной знак"},
+        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}};
+    static const std::map<std::string, const char*> names = {
+        {"menu_w", "ширина"}, {"menu_h", "высота"}, {"menu_side", "ширина боковой панели"}, {"menu_radius", "скругление"}, {"menu_dim", "затемнение игры"},
+        {"menu_bg", "цвет фона"}, {"menu_anim", "анимация открытия"}, {"menu_status", "статус игры"}, {"menu_desc", "описания"}, {"menu_icons", "значки вкладок"},
+        {"menu_glow", "линия сверху"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
+        {"wm_status", "статус"}, {"wm_dot", "индикатор"}, {"wm_day", "день"}, {"wm_text", "текст"}, {"wm_scale", "размер"}, {"wm_alpha", "непрозрачность"},
+        {"wm_frame", "время кадра"}, {"wm_graph", "график"}, {"wm_border", "рамка"}, {"wm_text_accent", "название акцентом"}, {"wm_bg", "цвет фона"},
+        {"wm_off_x", "сдвиг по горизонтали"}, {"wm_off_y", "сдвиг по вертикали"}, {"esp_box", "тип рамки"}, {"esp_npc", "цвет NPC"},
+        {"esp_item_accent", "предметы акцентом"}, {"esp_item", "цвет предметов"}, {"esp_thick", "толщина линий"}, {"esp_fill", "заливка"},
+        {"esp_label_scale", "размер подписей"}, {"esp_max_dist", "дальность для предметов"}, {"esp_dist", "расстояние в подписи"}, {"esp_tracers", "линии к объектам"},
+        {"esp_npc_mask", "какие NPC видны"}, {"esp_npc_dist", "дальность для NPC"}, {"esp_near", "краснеют вблизи"}, {"esp_label_style", "стиль подписей"},
+        {"esp_cat_on", "цвета по категориям"}, {"esp_cat_mask", "какие предметы видны"}, {"esp_cat_key", "цвет ключей"}, {"esp_cat_tool", "цвет инструментов"},
+        {"esp_cat_weapon", "цвет оружия"}, {"esp_cat_part", "цвет деталей"}, {"esp_cat_other", "цвет остального"}, {"toast_pos", "место"}, {"toast_time", "длительность"},
+        {"toast_anim", "анимация"}, {"toast_style", "стиль"}, {"toast_mute", "отключённые категории"}, {"toast_max", "сколько сразу"}, {"toast_speed", "скорость"},
+        {"toast_alpha", "непрозрачность"}, {"toast_icon", "значок"}, {"toast_bar", "полоска времени"}, {"toast_col_on", "свои цвета"}, {"toast_info", "цвет информации"},
+        {"toast_ok", "цвет успеха"}, {"toast_warn", "цвет предупреждения"}, {"toast_err", "цвет ошибки"}, {"hud_pos", "угол"}, {"hud_scale", "размер"},
+        {"hud_alpha", "непрозрачность фона"}, {"hud_off_y", "отступ"}, {"hud_day", "день"}, {"hud_enemy", "ближайший враг"}, {"hud_items", "предметы рядом"},
+        {"hud_coins", "монеты"}, {"hud_coords", "координаты"}, {"hud_mods", "включённые функции"}, {"radar_items", "предметы"}, {"radar_pos", "угол"},
+        {"radar_size", "размер"}, {"radar_range", "радиус обзора"}, {"cui_layout", "расположение"}, {"cui_panel_w", "ширина панели"}, {"cui_off_x", "сдвиг по горизонтали"},
+        {"cui_off_y", "сдвиг по вертикали"}, {"cui_scale", "размер"}, {"cui_columns", "колонки"}, {"cui_bg", "фон"}, {"cui_dim", "затемнение сцены"},
+        {"cui_panel_alpha", "непрозрачность панели"}, {"cui_panel", "цвет панели"}, {"cui_panel2", "второй цвет панели"}, {"cui_glow", "свечение внизу"},
+        {"cui_own_accent", "свой акцент"}, {"cui_accent", "цвет акцента"}, {"cui_header", "шапка"}, {"cui_tag", "строка над заголовком"}, {"cui_coins", "баланс монет"},
+        {"cui_hint", "подсказка"}, {"cui_back_btn", "кнопка «Назад»"}, {"cui_header_align", "выравнивание шапки"}, {"cui_title_scale", "размер заголовка"},
+        {"cui_title1", "заголовок"}, {"cui_title2", "вторая часть заголовка"}, {"cui_tag_text", "текст строки над заголовком"}, {"cui_btn_style", "стиль кнопок"},
+        {"cui_item_h", "высота кнопок"}, {"cui_gap", "отступ между кнопками"}, {"cui_radius", "скругление"}, {"cui_item_alpha", "непрозрачность кнопок"},
+        {"cui_align", "выравнивание текста"}, {"cui_arrows", "стрелки"}, {"cui_bar", "полоска слева"}, {"cui_hover_shift", "сдвиг текста"},
+        {"cui_groups", "заголовки групп"}, {"cui_primary_place", "место главной кнопки"}, {"cui_primary_style", "стиль главной кнопки"},
+        {"cui_primary_h", "высота главной кнопки"}, {"cui_pulse", "пульсация"}, {"cui_sub_mode", "вложенные экраны"}, {"cui_popup_anim", "анимация всплывашки"},
+        {"cui_popup_w", "ширина всплывашки"}, {"cui_popup_r", "скругление всплывашки"}, {"cui_popup_dim", "затемнение под всплывашкой"},
+        {"cui_popup_outside", "клик мимо закрывает"}, {"cui_popup_primary_in", "главная кнопка во всплывашке"}, {"cui_auto_more", "настройки во всплывашке"},
+        {"cui_more_label", "название всплывашки"}, {"cui_page_anim", "переход экранов"}, {"cui_page_speed", "скорость переходов"}, {"cui_stagger", "каскад"},
+        {"cui_stagger_delay", "задержка каскада"}, {"cui_grad_angle", "угол градиента"}, {"cui_grad_mid", "середина градиента"}, {"cui_pattern", "узор"},
+        {"cui_pattern_a", "заметность узора"}, {"cui_vignette", "виньетка"}, {"cui_tag_scale", "размер строки над заголовком"},
+        {"cui_group_scale", "размер заголовков групп"}, {"cui_hint_scale", "размер подсказки"}, {"cui_text_scale", "размер текста"},
+        {"cui_header_a", "непрозрачность шапки"}, {"cui_text_a", "непрозрачность текста"}, {"cui_toggle_a", "непрозрачность переключателей"},
+        {"cui_slider_a", "непрозрачность ползунков"}, {"cui_primary_a", "непрозрачность главной кнопки"}, {"cui_hint_a", "непрозрачность подсказки"},
+        {"cui_glow_k", "сила свечения"}, {"cui_header_speed", "скорость шапки"}, {"cui_panel_speed", "скорость панели"}, {"cui_item_speed", "скорость кнопок"},
+        {"cui_popup_speed", "скорость всплывашек"}, {"cui_hover_anim", "кнопка под курсором"}, {"cui_shadow_a", "сила теней"}, {"cui_shadow_size", "размер теней"},
+        {"cui_item_shadow", "тень под кнопками"}, {"cui_border_w", "толщина рамок"}, {"cui_border_a", "заметность рамок"}, {"cui_pad_x", "боковые поля"},
+        {"cui_top_pad", "отступ сверху"}, {"cui_header_gap", "отступ под шапкой"}, {"cui_text_pad", "отступ текста"},
+    };
+    static const std::map<std::string, const char*> colours = {   // own colours of the custom menu
+        {"button", "кнопок"}, {"button2", "второго края кнопок"}, {"text", "текста"}, {"border", "рамок"}, {"title", "заголовка"}, {"title2", "второй части заголовка"}, {"tag", "строки над заголовком"}, {"group", "заголовков групп"}, {"toggle", "переключателей"}, {"slider", "ползунков"}, {"primary", "главной кнопки"}, {"primary_text", "текста главной кнопки"}, {"hint", "подсказки"}, {"shadow", "теней"}};
+    for (auto& p : prefix) {
+        if (key.rfind(p.first, 0) != 0) continue;
+        std::string rest = key.substr(strlen(p.first)), head = std::string(p.second) + ": ";
+        if (auto it = names.find(key); it != names.end()) return head + it->second;
+        if (rest.rfind("c_", 0) == 0) {
+            bool on = rest.size() > 3 && rest.compare(rest.size() - 3, 3, "_on") == 0;
+            if (auto it = colours.find(rest.substr(2, rest.size() - (on ? 5 : 2))); it != colours.end()) return head + (on ? "свой цвет " : "цвет ") + it->second;
+        }
+        return head + rest;
+    }
+    return key;
+}
+
+std::vector<SettingDiff> ConfigCompare(const ConfigData& a, const ConfigData& b) {
+    std::vector<SettingDiff> out;
+    for (size_t i = 0; i < std::size(g_entries); ++i) {
+        const Entry& e = g_entries[i];
+        if (NotInProfile(e.key)) continue;
+        std::string k = e.key;
+        // the three channels of a colour are one line
+        if (k.size() > 2 && k.compare(k.size() - 2, 2, "_r") == 0 && i + 2 < std::size(g_entries)) {
+            const Entry *g = &g_entries[i + 1], *bl = &g_entries[i + 2];
+            std::string base = k.substr(0, k.size() - 2);
+            if (base + "_g" == g->key && base + "_b" == bl->key) {
+                if (!EntryEqual(a.cfg, b.cfg, e) || !EntryEqual(a.cfg, b.cfg, *g) || !EntryEqual(a.cfg, b.cfg, *bl)) {
+                    auto hex = [&](const Config& c) {
+                        char h[12];
+                        auto ch = [&](const Entry& x) { return (int)std::lround(std::clamp(*static_cast<const float*>(In(c, x)), 0.f, 1.f) * 255.f); };
+                        snprintf(h, sizeof h, "#%02X%02X%02X", ch(e), ch(*g), ch(*bl));
+                        return std::string(h);
+                    };
+                    out.push_back({base, base == "accent" ? "Акцентный цвет" : SettingLabel(base), hex(a.cfg), hex(b.cfg)});
+                }
+                i += 2;
+                continue;
+            }
+        }
+        if (!EntryEqual(a.cfg, b.cfg, e)) out.push_back({k, SettingLabel(k), EntryText(a.cfg, e), EntryText(b.cfg, e)});
+    }
+    auto sameRules = [&] {
+        if (a.rules.size() != b.rules.size()) return false;
+        for (auto& [k, r] : a.rules) {
+            auto it = b.rules.find(k);
+            if (it == b.rules.end() || it->second.place != r.place || it->second.order != r.order || it->second.accent != r.accent ||
+                it->second.wide != r.wide || it->second.label != r.label) return false;
+        }
+        return true;
+    };
+    auto samePages = [&] {
+        if (a.pages.size() != b.pages.size()) return false;
+        for (auto& [k, r] : a.pages) {
+            auto it = b.pages.find(k);
+            if (it == b.pages.end() || it->second.mode != r.mode || it->second.title != r.title) return false;
+        }
+        return true;
+    };
+    if (!sameRules()) out.push_back({"ui_rules", "Правила редактора: элементы", std::to_string(a.rules.size()), std::to_string(b.rules.size())});
+    if (!samePages()) out.push_back({"ui_screens", "Правила редактора: экраны", std::to_string(a.pages.size()), std::to_string(b.pages.size())});
+    return out;
+}
+
+void ConfigResetAll() {
+    if (ThemePreviewActive()) ThemePreviewEnd(false);
+    Config d;
+    for (auto& e : g_entries) {
+        if (NotInProfile(e.key)) continue;
+        void* src = (char*)&d + ((char*)e.ptr - (char*)&g_cfg);
+        if (e.type == 'b') *static_cast<bool*>(e.ptr) = *static_cast<bool*>(src);
+        else if (e.type == 'f') *static_cast<float*>(e.ptr) = *static_cast<float*>(src);
+        else if (e.type == 's') *static_cast<std::string*>(e.ptr) = *static_cast<std::string*>(src);
+        else *static_cast<int*>(e.ptr) = *static_cast<int*>(src);
+    }
+    g_cfg.cuiEdit = false;
+    g_cfg.profile.clear();
+    g_cuiRules.clear();
+    g_cuiPages.clear();
+    ConfigMarkDirty();
+    LOG("config reset to defaults");
+}
+
+std::string ProfilesFolder() { return ProfilesDir(); }
+std::string ProfileSafeName(const std::string& n) { return SafeName(n); }
+
+bool ProfileRead(const std::string& name, ConfigData& out, std::string* err) {
+    std::string text;
+    if (!ReadFileU8(ProfilePath(name), text)) { if (err) *err = "Файл не найден"; return false; }
+    return ConfigParse(text, out, err);
+}
+
+// The list is polled by the menu, so files are only parsed again when they change on disk.
+std::vector<ProfileInfo> ProfileList() {
+    struct Cached { FILETIME t; DWORD size; ProfileInfo info; };
+    static std::map<std::string, Cached> cache;
+    std::map<std::string, Cached> next;
+    std::vector<ProfileInfo> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(W(ProfilesDir() + "*.json").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) { cache.clear(); return out; }
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring fn = fd.cFileName;
+        if (fn.size() < 6 || _wcsicmp(fn.c_str() + fn.size() - 5, L".json") != 0) continue;
+        std::string name = U8(fn.substr(0, fn.size() - 5));
+        auto it = cache.find(name);
+        if (it != cache.end() && !CompareFileTime(&it->second.t, &fd.ftLastWriteTime) && it->second.size == fd.nFileSizeLow) {
+            next[name] = it->second;
+            out.push_back(it->second.info);
+            continue;
+        }
+        ProfileInfo pi;
+        pi.name = name;
+        FILETIME lt; SYSTEMTIME st;
+        FileTimeToLocalFileTime(&fd.ftLastWriteTime, &lt);
+        FileTimeToSystemTime(&lt, &st);
+        char b[48];
+        snprintf(b, sizeof b, "%02d.%02d.%02d %02d:%02d", st.wDay, st.wMonth, st.wYear % 100, st.wHour, st.wMinute);
+        pi.modified = b;
+        ConfigData d;
+        if (ProfileRead(name, d, &pi.error)) {
+            const Config& c = d.cfg;
+            pi.description = d.description;
+            memcpy(pi.accent, c.accent, sizeof pi.accent);
+            memcpy(pi.bg, c.menuBg, sizeof pi.bg);
+            memcpy(pi.panel, c.cuiPanelCol, sizeof pi.panel);
+            pi.layout = c.cuiLayout; pi.btnStyle = c.cuiBtnStyle; pi.radius = c.cuiRadius; pi.opacity = c.opacity; pi.customUi = c.customUi;
+        }
+        next[name] = {fd.ftLastWriteTime, fd.nFileSizeLow, pi};
+        out.push_back(pi);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    cache.swap(next);
+    std::sort(out.begin(), out.end(), [](const ProfileInfo& a, const ProfileInfo& b) { return a.name < b.name; });
+    return out;
+}
+
+bool ProfileExists(const std::string& name) {
+    return !name.empty() && GetFileAttributesW(W(ProfilePath(name)).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// ---------------- automatic copies of overwritten configs: configs\backups\<name>\<time>.json
+static std::string BackupDir(const std::string& name) { return ProfilesDir() + "backups\\" + name + "\\"; }
+std::vector<std::string> ProfileBackups(const std::string& name) {
+    std::vector<std::string> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(W(BackupDir(name) + "*.json").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { std::string f = U8(fd.cFileName); out.push_back(f.substr(0, f.size() - 5)); }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(out.rbegin(), out.rend());
+    return out;
+}
+static bool BackupProfile(const std::string& name) {
+    if (!ProfileExists(name)) return true;
+    CreateDirectoryW(W(ProfilesDir() + "backups").c_str(), nullptr);
+    CreateDirectoryW(W(BackupDir(name)).c_str(), nullptr);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char b[48];
+    snprintf(b, sizeof b, "%04d-%02d-%02d %02d-%02d-%02d-%03d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    if (!CopyFileW(W(ProfilePath(name)).c_str(), W(BackupDir(name) + b + ".json").c_str(), FALSE)) return false;
+    auto all = ProfileBackups(name);
+    for (size_t i = 5; i < all.size(); ++i) DeleteFileW(W(BackupDir(name) + all[i] + ".json").c_str());
+    return true;
+}
+static bool WriteProfile(const std::string& name, const std::string& json, std::string* err) {
+    CreateDirectoryW(W(ProfilesDir()).c_str(), nullptr);
+    std::string old;
+    if (ReadFileU8(ProfilePath(name), old)) {
+        if (old == json) return true;
+        if (!BackupProfile(name)) { if (err) *err = "Не удалось создать резервную копию, файл не изменён"; return false; }
+    }
+    if (!WriteFileU8(ProfilePath(name), json)) { if (err) *err = "Не удалось записать файл"; return false; }
+    return true;
+}
+
+bool ProfileRestore(const std::string& name, const std::string& backup, std::string* err) {
+    std::string text;
+    ConfigData d;
+    if (!ReadFileU8(BackupDir(name) + backup + ".json", text)) { if (err) *err = "Копия не найдена"; return false; }
+    if (!ConfigParse(text, d, err)) return false;
+    return WriteProfile(name, text, err);
+}
+
+bool ProfileSave(const std::string& rawName, std::string* err) {
+    std::string name = SafeName(rawName);
+    if (name.empty()) { if (err) *err = "Введите название"; return false; }
+    ConfigData old;
+    std::string desc = ProfileRead(name, old, nullptr) ? old.description : std::string();
+    if (!WriteProfile(name, ConfigToJson(name, desc), err)) return false;
+    g_cfg.profile = name;
+    ConfigMarkDirty();
+    LOG("profile saved: %s", name.c_str());
+    return true;
+}
+
+bool ProfileLoad(const std::string& name, std::string* err) {
+    std::string text;
+    if (!ReadFileU8(ProfilePath(name), text)) { if (err) *err = "Файл не найден"; return false; }
+    if (!ConfigFromJson(text, nullptr, err)) return false;
+    g_cfg.profile = name;
+    ConfigMarkDirty();
+    return true;
+}
+
+// Replaces (or inserts) one top-level string of a config file and leaves everything else as it is, so
+// hand-made files and unknown keys survive.
+static bool SetTopString(std::string& text, const char* key, const std::string& value) {
+    JVal root;
+    if (!ParseRoot(text, root, nullptr) || root.t != JVal::Obj) return false;
+    std::string js;
+    JStr(js, value);
+    const char *p = text.data(), *end = p + text.size();
+    JParser ps{p, end, {}};
+    ps.Ws(); ++ps.p;                       // {
+    const char* afterBrace = ps.p;
+    for (;;) {
+        ps.Ws();
+        std::string k;
+        if (ps.p >= end || *ps.p != '"' || !ps.String(k)) break;
+        ps.Ws(); ++ps.p; ps.Ws();          // :
+        const char* v0 = ps.p;
+        JVal v;
+        if (!ps.Value(v)) return false;
+        if (k == key) { text.replace(v0 - p, ps.p - v0, js); return true; }
+        ps.Ws();
+        if (ps.p >= end || *ps.p != ',') break;
+        ++ps.p;
+    }
+    text.insert(afterBrace - p, "\n  \"" + std::string(key) + "\": " + js + (root.o.empty() ? "\n" : ","));
+    return true;
+}
+
+bool ProfileDescribe(const std::string& name, const std::string& description, std::string* err) {
+    std::string text;
+    if (!ReadFileU8(ProfilePath(name), text)) { if (err) *err = "Файл не найден"; return false; }
+    if (!SetTopString(text, "description", description)) { if (err) *err = "Файл повреждён"; return false; }
+    if (!WriteFileU8(ProfilePath(name), text)) { if (err) *err = "Не удалось записать файл"; return false; }
+    return true;
+}
+
+static std::string UniqueProfile(const std::string& base) {
+    std::string name = base;
+    for (int i = 2; ProfileExists(name) && i < 1000; ++i) name = base + " (" + std::to_string(i) + ")";
+    return name;
+}
+
+bool ProfileDuplicate(const std::string& name, std::string* outName, std::string* err) {
+    std::string text, to = UniqueProfile(name);
+    if (!ReadFileU8(ProfilePath(name), text)) { if (err) *err = "Файл не найден"; return false; }
+    SetTopString(text, "name", to);
+    if (!WriteFileU8(ProfilePath(to), text)) { if (err) *err = "Не удалось записать файл"; return false; }
+    if (outName) *outName = to;
+    return true;
+}
+
+bool ProfileRename(const std::string& from, const std::string& rawTo, std::string* err) {
+    std::string to = SafeName(rawTo);
+    if (to.empty()) { if (err) *err = "Введите название"; return false; }
+    if (to == from) return true;
+    if (ProfileExists(to)) { if (err) *err = "Конфиг с таким названием уже есть"; return false; }
+    if (!MoveFileW(W(ProfilePath(from)).c_str(), W(ProfilePath(to)).c_str())) { if (err) *err = "Не удалось переименовать"; return false; }
+    MoveFileW(W(ProfilesDir() + "backups\\" + from).c_str(), W(ProfilesDir() + "backups\\" + to).c_str());
+    std::string text;   // keep the stored name in sync
+    if (ReadFileU8(ProfilePath(to), text) && SetTopString(text, "name", to)) WriteFileU8(ProfilePath(to), text);
+    if (g_cfg.profile == from) { g_cfg.profile = to; ConfigMarkDirty(); }
+    return true;
+}
+
+bool ProfileDelete(const std::string& name) {
+    bool ok = DeleteFileW(W(ProfilePath(name)).c_str()) != 0;
+    if (ok && g_cfg.profile == name) { g_cfg.profile.clear(); ConfigMarkDirty(); }
+    return ok;
+}
+
+// Imports JSON text as a new config (unique name) and applies it.
+bool ProfileImport(const std::string& text, const std::string& fallbackName, std::string* outName, std::string* err) {
+    ConfigData d;
+    if (!ConfigParse(text, d, err)) return false;
+    std::string name = SafeName(d.name.empty() ? fallbackName : d.name);
+    name = UniqueProfile(name.empty() ? "Импорт" : name);
+    if (!ConfigFromJson(text, nullptr, err) || !ProfileSave(name, err)) return false;
+    if (!d.description.empty()) ProfileDescribe(name, d.description, nullptr);
+    if (outName) *outName = name;
+    return true;
+}
+
+// ======================================================================== themes
+// A theme is the visual part of the settings. Layout, behaviour, texts and gameplay are never changed by it.
+static bool NotInTheme(const char* k) {
+    static const char* skip[] = {"cui_subtab", "cui_layout", "cui_panel_w", "cui_off_x", "cui_off_y", "cui_columns", "cui_sub_mode", "cui_popup_outside",
+                                 "cui_popup_primary_in", "cui_auto_more", "cui_more_label", "cui_title1", "cui_title2", "cui_tag_text", "cui_coins",
+                                 "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
+                                 "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status"};
+    for (auto s : skip) if (!strcmp(k, s)) return true;
+    static const char* pre[] = {"cui_", "accent_", "menu_", "wm_bg_", "wm_style", "wm_border", "toast_anim", "toast_style", "toast_alpha"};
+    for (auto p : pre) if (!strncmp(k, p, strlen(p))) return false;
+    return strcmp(k, "opacity") != 0;
+}
+static void CopyTheme(Config& dst, const Config& src) { for (auto& e : g_entries) if (!NotInTheme(e.key)) CopyEntry(dst, src, e); }
+
+static const char* kThemes[] = {"Midnight", "AMOLED", "Cyberpunk", "Glass", "Minimal", "Neon", "Classic"};
+int ThemeBuiltinCount() { return (int)std::size(kThemes); }
+const char* ThemeBuiltinName(int i) { return i >= 0 && i < ThemeBuiltinCount() ? kThemes[i] : ""; }
+
+bool ThemeBuiltinConfig(int i, Config& out) {
+    if (i < 0 || i >= ThemeBuiltinCount()) return false;
+    Config c;   // defaults = Classic
+    auto set = [](float* d, float r, float g, float b) { d[0] = r; d[1] = g; d[2] = b; };
+    auto col = [&](int slot, float r, float g, float b) { c.cuiColOn[slot] = true; set(c.cuiCol[slot], r, g, b); };
+    switch (i) {
+    case 0:  // Midnight
+        set(c.accent, 0.42f, 0.55f, 1.f); set(c.menuBg, 0.035f, 0.045f, 0.09f); set(c.cuiPanelCol, 0.03f, 0.04f, 0.09f); set(c.cuiPanelCol2, 0.09f, 0.08f, 0.24f);
+        c.cuiBg = 4; c.cuiGradAngle = 20; c.cuiPanelAlpha = 0.94f; c.cuiGlow = 0.10f; c.cuiRadius = 14; c.cuiPrimaryStyle = 1; c.cuiVignette = 0.35f;
+        col(CC_Group, 0.45f, 0.50f, 0.70f); set(c.wmBgCol, 0.03f, 0.04f, 0.09f); c.cuiItemShadow = 0.25f;
+        break;
+    case 1:  // AMOLED
+        set(c.accent, 0.90f, 0.92f, 0.95f); set(c.menuBg, 0, 0, 0); set(c.cuiPanelCol, 0, 0, 0); c.opacity = 1.f; c.menuGlow = false;
+        c.cuiBg = 1; c.cuiPanelAlpha = 1.f; c.cuiGlow = 0.f; c.cuiGlowK = 0.f; c.cuiBtnStyle = 2; c.cuiBorderA = 0.8f; c.cuiShadowA = 0.f; c.cuiRadius = 10;
+        c.cuiDim = 0.45f; set(c.wmBgCol, 0, 0, 0); c.toastAlpha = 1.f; c.menuDim = 0.55f;
+        break;
+    case 2:  // Cyberpunk
+        set(c.accent, 0.98f, 0.92f, 0.10f); set(c.menuBg, 0.055f, 0.03f, 0.08f); set(c.cuiPanelCol, 0.06f, 0.02f, 0.10f); set(c.cuiPanelCol2, 0.02f, 0.12f, 0.16f);
+        c.cuiBg = 4; c.cuiGradAngle = 135; c.cuiPattern = 3; c.cuiPatternA = 0.07f; c.cuiBtnStyle = 8; c.cuiRadius = 2; c.menuRadius = 4; c.cuiPopupR = 4;
+        c.cuiPageAnim = 0; c.cuiPageSpeed = 1.5f; c.cuiGlowK = 1.6f; c.cuiPrimaryStyle = 0; c.wmStyle = 1; c.toastStyle = 2; c.cuiBorderW = 1.5f;
+        col(CC_Title2, 0.f, 0.95f, 0.95f); col(CC_Tag, 1.f, 0.18f, 0.55f); col(CC_Border, 0.f, 0.85f, 0.90f); col(CC_Toggle, 1.f, 0.18f, 0.55f);
+        break;
+    case 3:  // Glass
+        set(c.accent, 0.55f, 0.82f, 1.f); set(c.menuBg, 0.09f, 0.11f, 0.15f); c.opacity = 0.72f; set(c.cuiPanelCol, 0.10f, 0.13f, 0.18f);
+        c.cuiBg = 2; c.cuiPanelAlpha = 0.80f; c.cuiBtnStyle = 5; c.cuiRadius = 20; c.menuRadius = 24; c.cuiDim = 0.15f; c.cuiGlow = 0.05f; c.cuiBorderA = 1.6f;
+        c.cuiPageAnim = 2; c.cuiPrimaryStyle = 1; c.toastAlpha = 0.8f; c.toastAnim = 1; set(c.wmBgCol, 0.09f, 0.11f, 0.15f); c.menuDim = 0.2f;
+        break;
+    case 4:  // Minimal
+        set(c.accent, 0.86f, 0.87f, 0.90f); set(c.menuBg, 0.07f, 0.07f, 0.075f); set(c.cuiPanelCol, 0.05f, 0.05f, 0.055f); c.menuIcons = false; c.menuGlow = false;
+        c.cuiBg = 0; c.cuiGlow = 0.f; c.cuiGlowK = 0.f; c.cuiBtnStyle = 4; c.cuiArrows = false; c.cuiBar = false; c.cuiRadius = 6; c.menuRadius = 10;
+        c.cuiPageAnim = 2; c.cuiStagger = false; c.cuiShadowA = 0.5f; c.wmStyle = 2; c.toastStyle = 1; c.toastAnim = 1; c.cuiPrimaryStyle = 2;
+        break;
+    case 5:  // Neon
+        set(c.accent, 0.25f, 1.f, 0.72f); set(c.menuBg, 0.025f, 0.03f, 0.05f); set(c.cuiPanelCol, 0.02f, 0.025f, 0.05f);
+        c.cuiBg = 5; c.cuiBtnStyle = 7; c.cuiPrimaryStyle = 3; c.cuiPulse = true; c.cuiGlowK = 1.8f; c.cuiGlow = 0.16f; c.cuiRadius = 18; c.cuiBorderW = 1.5f;
+        c.cuiPageAnim = 5; c.cuiHoverAnim = 1; c.cuiPopupAnim = 2; c.toastAnim = 2; col(CC_Title2, 1.f, 0.30f, 0.85f); col(CC_Slider, 1.f, 0.30f, 0.85f);
+        break;
+    default: break;
+    }
+    ConfigSanitize(c);
+    out = g_cfg;
+    CopyTheme(out, c);
+    out.theme = kThemes[i];
+    return true;
+}
+
+static std::string ThemesDir() { return g_baseDir + "themes\\"; }
+std::string ThemesFolder() { return ThemesDir(); }
+
+std::string ThemeToJson(const std::string& name) {
+    std::string o = "{\n  \"zenclient_theme\": 1,\n  \"name\": ";
+    JStr(o, name);
+    o += ",\n  \"settings\": {";
+    bool first = true;
+    char num[64];
+    for (auto& e : g_entries) {
+        if (NotInTheme(e.key)) continue;
+        o += first ? "\n    " : ",\n    ";
+        first = false;
+        JStr(o, e.key);
+        o += ": ";
+        if (e.type == 'b') o += *static_cast<bool*>(e.ptr) ? "true" : "false";
+        else if (e.type == 'f') { snprintf(num, sizeof num, "%.4f", *static_cast<float*>(e.ptr)); o += num; }
+        else if (e.type == 's') JStr(o, *static_cast<std::string*>(e.ptr));
+        else { snprintf(num, sizeof num, "%d", *static_cast<int*>(e.ptr)); o += num; }
+    }
+    return o + "\n  }\n}\n";
+}
+
+// Themes and whole configs are accepted; only the visual keys are taken from either.
+static bool ThemeParse(const std::string& text, Config& out, std::string* name, std::string* err) {
+    JVal root;
+    if (!ParseRoot(text, root, err)) return false;
+    const JVal* st = root.t == JVal::Obj ? root.Get("settings") : nullptr;
+    if (!st || st->t != JVal::Obj) { if (err) *err = "Это не тема ZenClient (нет раздела settings)"; return false; }
+    Config c;
+    if (!ReadSettings(*st, c, NotInTheme)) { if (err) *err = "В файле нет параметров оформления"; return false; }
+    ConfigSanitize(c);
+    out = g_cfg;
+    CopyTheme(out, c);
+    if (name) { const JVal* n = root.Get("name"); *name = n && n->t == JVal::Str ? n->s : std::string(); }
+    return true;
+}
+
+static std::vector<Config> g_undo;
+static bool g_preview = false;
+static Config g_beforePreview;
+static float g_previewDirty = -1.f;
+
+void ThemePushUndo() {
+    g_undo.push_back(g_cfg);
+    if (g_undo.size() > 20) g_undo.erase(g_undo.begin());
+}
+size_t ThemeUndoCount() { return g_undo.size(); }
+bool ThemeUndo() {
+    if (g_undo.empty()) return false;
+    // also what themes never touch (layout, texts of the custom menu), as presets and resets change it
+    for (auto& e : g_entries) if (!NotInTheme(e.key) || (!strncmp(e.key, "cui_", 4) && strcmp(e.key, "cui_subtab"))) CopyEntry(g_cfg, g_undo.back(), e);
+    g_cfg.theme = g_undo.back().theme;
+    g_undo.pop_back();
+    ConfigMarkDirty();
+    return true;
+}
+bool ThemePreviewActive() { return g_preview; }
+void ThemePreviewBegin() {
+    if (g_preview) { CopyTheme(g_cfg, g_beforePreview); g_cfg.theme = g_beforePreview.theme; return; }   // next candidate
+    g_beforePreview = g_cfg;
+    g_previewDirty = g_dirtyTimer;
+    g_preview = true;
+}
+void ThemePreviewEnd(bool keep) {
+    if (!g_preview) return;
+    g_preview = false;
+    if (keep) {
+        g_undo.push_back(g_beforePreview);
+        if (g_undo.size() > 20) g_undo.erase(g_undo.begin());
+        ConfigMarkDirty();
+    } else {
+        // only the look is rolled back: other settings changed meanwhile stay and are saved
+        CopyTheme(g_cfg, g_beforePreview);
+        g_cfg.theme = g_beforePreview.theme;
+        if (g_previewDirty >= 0 || g_dirtyTimer >= 0) ConfigMarkDirty();
+    }
+}
+
+static void ApplyTheme(const Config& c, const std::string& name) {
+    if (!g_preview) ThemePushUndo();
+    CopyTheme(g_cfg, c);
+    g_cfg.theme = name;
+    ConfigMarkDirty();
+}
+void ThemeApplyBuiltin(int i) { Config c; if (ThemeBuiltinConfig(i, c)) ApplyTheme(c, kThemes[i]); }
+bool ThemeFromJson(const std::string& text, std::string* name, std::string* err) {
+    Config c;
+    std::string n;
+    if (!ThemeParse(text, c, &n, err)) return false;
+    ApplyTheme(c, n);
+    if (name) *name = n;
+    return true;
+}
+bool ThemeRead(const std::string& name, Config& out, std::string* err) {
+    std::string text;
+    if (!ReadFileU8(ThemesDir() + name + ".json", text)) { if (err) *err = "Файл темы не найден"; return false; }
+    if (!ThemeParse(text, out, nullptr, err)) return false;
+    out.theme = name;
+    return true;
+}
+bool ThemeLoad(const std::string& name, std::string* err) {
+    Config c;
+    if (!ThemeRead(name, c, err)) return false;
+    ApplyTheme(c, name);
+    return true;
+}
+std::vector<std::string> ThemeList() {
+    std::vector<std::string> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(W(ThemesDir() + "*.json").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        std::wstring fn = fd.cFileName;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fn.size() > 5 && !_wcsicmp(fn.c_str() + fn.size() - 5, L".json")) out.push_back(U8(fn.substr(0, fn.size() - 5)));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+bool ThemeSave(const std::string& rawName, std::string* err) {
+    std::string name = SafeName(rawName);
+    if (name.empty()) { if (err) *err = "Введите название темы"; return false; }
+    CreateDirectoryW(W(ThemesDir()).c_str(), nullptr);
+    if (!WriteFileU8(ThemesDir() + name + ".json", ThemeToJson(name))) { if (err) *err = "Не удалось записать файл темы"; return false; }
+    g_cfg.theme = name;
+    ConfigMarkDirty();
+    return true;
+}
+bool ThemeDelete(const std::string& name) { return DeleteFileW(W(ThemesDir() + name + ".json").c_str()) != 0; }
