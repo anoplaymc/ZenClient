@@ -761,7 +761,7 @@ const TabDef kTabs[] = {
     {"Конфиги", "Сохранение, сравнение, импорт и экспорт", IC_FOLDER},
     {"Уведомления", "Вид, цвета, категории и история", IC_BELL},
     {"Кейбинды", "Действия и функции на клавишах", IC_KEYS},
-    {"PvP", "Дуэль с Дедом на дробовиках", IC_TARGET},
+    {"Режимы", "Дуэли, волны, выживание и другие режимы", IC_TARGET},
 };
 const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs);
 void ThemeSection();
@@ -1107,6 +1107,8 @@ void TabClient() {
 }
 
 #include "ui_tabs.inl"
+#include "modes.hpp"
+#include "ui_modes.inl"
 #include "ui_pvp.inl"
 
 void DrawTab(int i) {
@@ -1120,7 +1122,7 @@ void DrawTab(int i) {
     case 6: TabConfigs(); break;
     case 7: TabNotify(); break;
     case kTabKeys: TabKeys(); break;
-    case kTabPvp: TabPvp(); break;
+    case kTabPvp: TabModes(); break;
     }
 }
 

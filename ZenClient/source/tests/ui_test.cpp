@@ -190,9 +190,10 @@ static void FakePause(int screen) {
 }
 #endif
 #ifndef ZEN_BASE
-static void FakePvp(bool on, float hp = 100, float foe = 150) {
+static void FakePvp(bool on, float hp = 100, float foe = 150, int mode = 0) {
     std::lock_guard<std::mutex> lk(g_snap.mtx);
-    PvpSnap s; s.on = s.fight = on; s.hp = hp; s.foe = foe; s.foeMax = 150; s.mine = 2; s.his = 1; g_snap.pvp = s;
+    PvpSnap s; s.on = s.fight = on; s.mode = mode; s.hp = hp; s.foe[1] = {true, foe, 150, 0}; s.foe[0] = {kGameModes[mode].granny, foe * 0.6f, 150, 0};
+    s.mine = 2; s.his = 1; s.wave = 4; s.lives = 2; s.clock = 84; g_snap.pvp = s;
 }
 #endif
 static void Fresh() { g_cfg = Config(); g_cuiRules.clear(); g_cuiPages.clear(); g_toasts.clear(); }
@@ -368,7 +369,11 @@ static void Clicks() {
     Fresh(); FakeGame(); UiSetMenuOpen(true); Tab(kTabPvp);
     Btn("pvpgo"); CHECK(g_pvpStarts == 1 && !g_menuOpen);
     UiSetMenuOpen(true); FakePvp(true); Frame(30); Btn("pvpquit"); CHECK(g_pvpLeaves == 1 && !g_menuOpen);
-    UiSetMenuOpen(true); Frame(30); Btn("plv", "next"); CHECK(g_cfg.pvpLevel == 2); Row("phu"); CHECK(!g_cfg.pvpHunt); Row("pgr"); CHECK(g_cfg.pvpGrab); Row("phe"); CHECK(!g_cfg.pvpHeal); Row("pfx"); CHECK(!g_cfg.pvpFx);
+    UiSetMenuOpen(true); Frame(30);
+    for (int i = 1; i <= GM_Count; ++i) { Btn("mdnext"); Frame(20); CHECK(g_cfg.pvpMode == i % GM_Count); }                 // leafing goes round
+    Btn("mdprev"); CHECK(g_cfg.pvpMode == GM_Count - 1); Press(In(Content(), "##mdot4")); CHECK(g_cfg.pvpMode == GM_Waves);
+    { std::string e3, was = Now(); g_cfg.pvpBestWave = 7; CHECK(Now() == was); CHECK(ConfigFromJson(was, nullptr, &e3)); CHECK(g_cfg.pvpBestWave == 7); ConfigResetAll(); CHECK(g_cfg.pvpBestWave == 7 && g_cfg.pvpMode == 0); g_cfg.tab = kTabPvp; Frame(30); }
+    Btn("plv", "next"); CHECK(g_cfg.pvpLevel == 2); Row("phu"); CHECK(!g_cfg.pvpHunt); Row("pgr"); CHECK(g_cfg.pvpGrab); Row("phe"); CHECK(!g_cfg.pvpHeal); Row("pfx"); CHECK(!g_cfg.pvpFx);
     { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.inGame = g_snap.inMainMenu = false; g_snap.pvp = PvpSnap(); }
     Btn("pvpgo"); CHECK(g_pvpStarts == 1 && g_menuOpen);                                      // the game is still loading
     UiSetMenuOpen(false); Fresh(); g_cfg.watermark = false; FakeGame(); g_snap.esp.clear(); Frame(200);
@@ -427,7 +432,7 @@ static void Fuzz(unsigned seed) {
         if (step % 200 == 0) { ImVec2 s = sizes[rnd(6)]; g_w = s.x; g_h = s.y; UiOnResize(g_w, g_h); }
         if (step % 60 == 0) { int k = rnd(3); if (k == 0) FakeMenu(rnd(2)); else if (k == 1) FakeGame(); else FakePause(rnd(5)); }
         if (step % 25 == 0) { UiSetMenuOpen(rnd(5) != 0); g_cfg.tab = rnd(kTabCount); g_cfg.cuiSubTab = rnd(9); if (rnd(3) == 0) g_cfg.customUi = true;
-            g_cfg.menuStyle = rnd(4); g_cfg.menuDecor = rnd(6); FakePvp(rnd(2), (float)rnd(120), (float)rnd(150)); g_snap.pvp.over = rnd(4) == 0; g_snap.pvp.hurts = rnd(9); }
+            g_cfg.menuStyle = rnd(4); g_cfg.menuDecor = rnd(6); g_cfg.pvpMode = rnd(GM_Count); FakePvp(rnd(2), (float)rnd(120), (float)rnd(150), rnd(GM_Count)); g_snap.pvp.over = rnd(4) == 0; g_snap.pvp.hurts = rnd(9); }
         io.AddMousePosEvent((float)rnd((int)g_w), (float)rnd((int)g_h));
         if (rnd(4) == 0) io.AddMouseWheelEvent(0, (float)(rnd(7) - 3));
         Frame(1);
@@ -525,9 +530,18 @@ static void Styles(const std::string& dir) {
     UiSetMenuOpen(false); g_w = 1920; g_h = 1080; UiOnResize(g_w, g_h); Fresh(); FakeGame(); g_snap.esp.clear(); g_cfg.hudOn = g_cfg.radarOn = true; Frame(60);
     FakePvp(true, 100, 150); { std::lock_guard<std::mutex> lk(g_snap.mtx); g_snap.pvp.msg = "К бою!"; g_snap.pvp.msgT = 1.5f; } shot(90);
     FakePvp(true, 32, 90); g_snap.pvp.hits = 1; g_snap.pvp.hurts = 1; g_snap.pvp.ammo = 1; shot(8);
-    FakePvp(true, 66, 0); g_snap.pvp.respawn = 2.4f; g_snap.pvp.over = g_snap.pvp.won = true; shot(90);
+    FakePvp(true, 66, 0); g_snap.pvp.foe[1].respawn = 2.4f; g_snap.pvp.over = g_snap.pvp.won = true; shot(90);
     FakePvp(true, 0, 90); g_snap.pvp.over = g_snap.pvp.dead = true; shot(90);
-    SavePng(Grid(v, 2), dir + "\\pvp.png");
+    SavePng(Grid(v, 2), dir + "\\pvp.png"); v.clear();
+    for (int m = 1; m < GM_Count; ++m) { FakePvp(true, 70, 100, m); if (m == GM_OneShot) g_snap.pvp.foe[1].respawn = 3; g_snap.pvp.hidden = m == GM_Survive; shot(90); }
+    SavePng(Grid(v, 2, 2), dir + "\\hud.png"); v.clear();
+    for (int m = GM_Waves; m < GM_Count; ++m) { FakePvp(true, 0, 100, m); g_snap.pvp.over = true; g_snap.pvp.record = m == GM_Waves; g_snap.pvp.cheated = m == GM_Time; shot(90); }
+    SavePng(Grid(v, 3, 2), dir + "\\over.png"); v.clear();
+    FakePvp(false);
+    for (int m = 0; m < GM_Count; ++m) { Fresh(); FakeMenu(); g_w = 860; g_h = 1000; g_menuPos = ImVec2(-1, -1); g_cfg.watermark = false; g_cfg.menuH = 950; g_cfg.tab = kTabPvp; g_cfg.pvpMode = m; UiSetMenuOpen(true); shot(90); }
+    SavePng(Grid(v, 4), dir + "\\modes.png"); v.clear();
+    Fresh(); g_w = 1920; g_h = 1080; UiSetMenuOpen(false); Frame(60); g_cfg.menuStyle = 1; g_cfg.tab = kTabPvp; UiSetMenuOpen(true); shot(120);
+    SavePng(v[0], dir + "\\modes_list.png");
 }
 #endif
 

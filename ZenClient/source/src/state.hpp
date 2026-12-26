@@ -122,8 +122,11 @@ struct Config {
     int menuFold = 0;              // list: folded columns, bit per section
     int menuDecor = 0;             // 0 none, 1 New Year, 2 Halloween, 3 sakura, 4 matrix, 5 space
     float menuDecorK = 1.f;        // how much of it
-    // ---- PvP with Grandpa
-    int pvpLevel = 1;              // his speed, reaction and sight: the game's difficulty 0..5
+    // ---- game modes
+    int pvpMode = 0;               // GameModeId (modes.hpp) chosen in the menu
+    int pvpBestWave = 0, pvpBestKills = 0;      // records
+    float pvpBestTime = 0.f;
+    int pvpLevel = 1;              // enemies: speed, reaction and sight: the game's difficulty 0..5
     int pvpRounds = 5;             // wins needed
     float pvpHpMine = 100.f, pvpHpHis = 150.f;
     float pvpDmgMine = 60.f, pvpDmgHis = 34.f;
@@ -250,11 +253,14 @@ struct UiElem {
     std::string note;      // value on the right side of a button
 };
 
+struct PvpFoe { bool on = false; float hp = 0, hpMax = 1, respawn = 0; };
 struct PvpSnap {
-    bool on = false, fight = false;     // on: the mode is running (or loading), fight: the level is there
-    float hp = 0, hpMax = 100, foe = 0, foeMax = 100, respawn = 0, msgT = 0;
-    int mine = 0, his = 0, need = 5, ammo = 2, hits = 0, hurts = 0;
-    bool over = false, won = false, dead = false;
+    bool on = false, fight = false;     // on: a mode is running (or loading), fight: the level is there
+    int mode = 0;
+    float hp = 0, hpMax = 100, clock = 0, msgT = 0;
+    PvpFoe foe[2];                      // Granny, Grandpa
+    int mine = 0, his = 0, need = 5, ammo = 2, hits = 0, hurts = 0, wave = 1, lives = 0;
+    bool over = false, won = false, record = false, cheated = false, dead = false, hidden = false;
     std::string msg;
 };
 struct Snapshot {

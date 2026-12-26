@@ -1,58 +1,90 @@
-// ZenClient - PvP mode: a shotgun duel with Grandpa in the house, made of the game's own parts.
+// ZenClient - game modes: fights in the house made of the game's own parts (the list and the rules: modes.hpp).
 // Included from features.cpp inside its anonymous namespace. Unity main thread only.
 //
-// The level is the normal one. While the mode is on:
+// The level is the normal one. While a mode is on:
 //  * PlayerPrefs.GetInt answers "Grandpa = 2 (shotgun)", "Granny = 0" and so on. Nothing is written, so the
 //    player's own settings stay as they are; writes of the game to the same keys are ignored.
-//  * Grandpa aims, shoots and walks with the game's own AI (AI_Grandpa, Eyes_Grandpa, ShootLogic).
+//  * Enemies aim, shoot, catch and walk with the game's own AI (AI_Granny, AI_Grandpa, Eyes_*, ShootLogic).
 //  * The player holds the double-barrelled shotgun of the game (PickRay.PickShooty / ShootGun2).
-//  * PlayerStatus.NormalDeath (called by Grandpa's shot) and EnemyController.GrandpaDeathS (called by the player's
-//    shot) take health first and run the original death only at zero. Respawns are the game's own as well: a new
-//    day for the player, EnemyController.SpawnGrandpa for Grandpa.
+//  * PlayerStatus.NormalDeath (called by Grandpa's shot) and EnemyController.GrannyDeathS / GrandpaDeathS (called by
+//    the player's shot) take health first and run the original death only at zero. Respawns are the game's own as
+//    well: a new day for the player, EnemyController.SpawnGranny / SpawnGrandpa for the enemies.
 namespace pvp {
 enum Phase { PH_Off, PH_Loading, PH_Run };
 int phase = PH_Off;
+int mode = GM_Duel;                     // the one being played; g_cfg.pvpMode is the one chosen in the menu
 bool On() { return phase != PH_Off; }
+const GameModeDef& Def() { return kGameModes[mode]; }
 
 // ---- game side
-void *k_AI = nullptr, *k_Anim = nullptr;
-const MethodInfo *m_PickShooty = nullptr, *m_Chase = nullptr, *m_Play = nullptr, *m_Clip = nullptr;
+void* k_Anim = nullptr;
+const MethodInfo *m_PickShooty = nullptr, *m_Play = nullptr, *m_Clip = nullptr;
 Il2CppObject* (*i_Find)(Il2CppString*) = nullptr;
 struct {
-    int psPick = -1, psEC = -1, psDays = -1, psJump = -1, psHurt = -1;
-    int hand = -1, drop = -1, ammo = -1;
-    int grandpa = -1, killed = -1, timer = -1, timerMax = -1, gone = -1;
-    int shotgun = -1, target = -1, player = -1, reach = -1, hit = -1, dying = -1, caught = -1, blind = -1;
-    int walking = -1, idle = -1, searching = -1, sound = -1, chasing = -1;
+    int psPick = -1, psEC = -1, psDays = -1, psJump = -1, psHurt = -1, psHide[3] = {-1, -1, -1};
+    int hand = -1, drop = -1, ammo = -1, shotgun = -1;
 } O;
 bool ready = false;
 
-UpdateFn o_ShootUpdate = nullptr, o_NormalDeath = nullptr, o_GrandpaDeathS = nullptr, o_AiStart = nullptr, o_EyesUpdate = nullptr;
+// Granny and Grandpa have the same fields under the same names.
+struct Foe {
+    const char *cls, *dead;             // his AI class, the message when he is killed
+    void* k = nullptr;
+    const MethodInfo *start = nullptr, *chase = nullptr;
+    int go = -1, killed = -1, timer = -1, timerMax = -1, gone = -1, doll = -1;                 // EnemyController
+    int target = -1, player = -1, reach = -1, hit = -1, dying = -1, caught = -1, blind = -1;   // AI
+    int walking = -1, idle = -1, searching = -1, sound = -1, chasing = -1;
+    uint32_t aiH = 0;
+    int lvl = -1;                       // difficulty his speed was set for
+    float ownReach = 0;
+    // match
+    float hp = 0, hpMax = 1, goneT = 0, huntT = 0;
+    bool wasKilled = false;
+    int doneWave = 0;
+};
+Foe foes[2] = {{"AI_Granny", "Гренни повержена"}, {"AI_Grandpa", "Дед повержен"}};
+enum { F_Granny, F_Grandpa };
+
+UpdateFn o_ShootUpdate = nullptr, o_NormalDeath = nullptr, o_DeathS[2] = {}, o_AiStart[2] = {}, o_EyesUpdate[2] = {};
 void (*o_Sleep)(Il2CppObject*, int, const MethodInfo*) = nullptr;
 int (*o_GetInt1)(Il2CppString*, const MethodInfo*) = nullptr;
 int (*o_GetInt2)(Il2CppString*, int, const MethodInfo*) = nullptr;
 void (*o_SetInt)(Il2CppString*, int, const MethodInfo*) = nullptr;
-bool aiRead = false, inShot = false;    // inside Grandpa's AI / inside his shot
+bool aiRead = false, inShot = false;    // inside an enemy's AI / inside Grandpa's shot
 
 // ---- match
-uint32_t statusH = 0, aiH = 0, oldH = 0, startedH = 0;   // oldH: PlayerStatus of the level being left; startedH: Days whose morning is over
-float hp = 0, foe = 0;
-int mine = 0, his = 0, hits = 0, hurts = 0;
-bool over = false, won = false, wasDead = false, wasKilled = false, dayReady = false, keyWas[2] = {};
+uint32_t statusH = 0, oldH = 0, startedH = 0;   // oldH: PlayerStatus of the level being left; startedH: Days whose morning is over
+float hp = 0, gameClock = 0;
+int mine = 0, his = 0, hits = 0, hurts = 0, wave = 1, lives = 0;
+bool over = false, won = false, record = false, cheated = false, wasDead = false, dayReady = false, hidden = false, keyWas[2] = {};
 unsigned long long loadAt = 0;
 int levelScene = -1;      // scene of the match, -1 while it is being loaded from the main menu
 bool giveNow = false, greeted = false;
-float emptyT = 0, shotT = 0, huntT = 0, npcT = 0, goneT = 0, lastAmmo = 2.f, ownReach = 0.f;
+float emptyT = 0, shotT = 0, npcT = 0, lastAmmo = 2.f;
 float msgT = 0; std::string msg;
 bool quitting = false;
 
-void Say(const char* t) { msg = t; msgT = 2.6f; }
+void Say(const std::string& t) { msg = t; msgT = 2.6f; }
 Il2CppObject* Ref(Il2CppObject* o, int off) { Il2CppObject* r = o && off >= 0 ? il2::At<Il2CppObject*>(o, off) : nullptr; return il2::Alive(r) ? r : nullptr; }
+
+// ---------------------------------------------------------------- rules
+bool Plays(int f) {     // does this enemy take part right now?
+    if (f == F_Grandpa) return true;
+    return Def().granny && (mode != GM_Waves || wave >= kGrannyWave);
+}
+int Level() {
+    int l = g_cfg.pvpLevel;
+    if (mode == GM_Waves) l += (wave - 1) / 2;
+    if (mode == GM_Survive) l += (int)(gameClock / 60.f);
+    return std::clamp(l, 0, 5);
+}
+float FoeHealth() { return g_cfg.pvpHpHis * (mode == GM_Waves ? 1.f + 0.15f * (wave - 1) : 1.f); }
+void Heal(Foe& f) { f.hp = f.hpMax = FoeHealth(); }
 
 // ---------------------------------------------------------------- settings of the run
 struct Pref { const char* key; int value; };
 const Pref kPrefs[] = {{"Grandpa", 2}, {"Granny", 0}, {"GrannyWP", 0}, {"Diff", 1}, {"SlendrinaEnemy", 0}, {"Extras", 0},
-                       {"MoreTraps", 0}, {"PoisonTrap", 0}, {"GlitchesAndShit", 0}};
+                       {"MoreTraps", 0}, {"PoisonTrap", 0}, {"GlitchesAndShit", 0}, {"Dark", 1}};
 // The main menu reads its settings before the next Tick can end the mode: it must see the real ones.
 bool LevelLeft() { return levelScene >= 0 && U::ActiveSceneIndex() != levelScene; }
 bool Forced(Il2CppString* k, int& v) {
@@ -64,8 +96,11 @@ bool Forced(Il2CppString* k, int& v) {
         for (int i = 0; same && i < n; ++i) same = k->chars[i] == (char16_t)p.key[i];
         if (!same) continue;
         v = p.value;
-        // The house is loaded on Normal (light, no fog); Grandpa's speed, reaction and sight come from the chosen level.
-        if (aiRead && !strcmp(p.key, "Diff")) v = std::clamp(g_cfg.pvpLevel, 0, 5);
+        // The house is loaded on Normal; speed, reaction and sight of the enemies come from the chosen level.
+        if (aiRead && !strcmp(p.key, "Diff")) v = Level();
+        if (!strcmp(p.key, "Granny")) v = Def().granny;
+        if (!strcmp(p.key, "Grandpa") && !Def().gun) v = 1;                 // the cane
+        if (!strcmp(p.key, "Dark") && mode != GM_Fog) return false;         // the fog of the game: only in its mode
         return true;
     }
     return false;
@@ -80,14 +115,14 @@ void PlaySound(Il2CppObject* clip, V3 at) {
     void* args[2] = {clip, &at};
     il2::Invoke(m_Clip, nullptr, args);
 }
-Il2CppObject* AiOf(Il2CppObject* ec) {
-    Il2CppObject* a = il2::GcGet(aiH);
+Il2CppObject* AiOf(Il2CppObject* ec, Foe& f) {
+    Il2CppObject* a = il2::GcGet(f.aiH);
     if (il2::Alive(a)) return a;
-    il2::GcFree(aiH); aiH = 0;
-    Il2CppArray* l = U::ComponentsIn(Ref(ec, O.grandpa), k_AI, false, true);
+    il2::GcFree(f.aiH); f.aiH = 0;
+    Il2CppArray* l = U::ComponentsIn(Ref(ec, f.go), f.k, false, true);
     if (il2::ArrayLen(l) <= 0) return nullptr;
     a = (Il2CppObject*)l->items[0];
-    aiH = il2::GcNew(a);
+    f.aiH = il2::GcNew(a);
     return a;
 }
 
@@ -96,7 +131,7 @@ void hk_NormalDeath(Il2CppObject* self, const MethodInfo* mi) {
     if (g_cfg.god) return;
     if (phase == PH_Run) {
         if (over) return;
-        if (inShot && !il2::At<bool>(self, off_killed)) {
+        if (inShot && Def().health && !il2::At<bool>(self, off_killed)) {
             hp -= g_cfg.pvpDmgHis;
             ++hurts;
             if (hp > 0.5f) {
@@ -109,89 +144,110 @@ void hk_NormalDeath(Il2CppObject* self, const MethodInfo* mi) {
     }
     o_NormalDeath(self, mi);
 }
-void hk_GrandpaDeathS(Il2CppObject* self, const MethodInfo* mi) {
+void Shot(int i, Il2CppObject* self, const MethodInfo* mi) {
+    Foe& f = foes[i];
     if (phase == PH_Run) {
         if (over) return;
-        Il2CppObject *ai = AiOf(self), *cam = U::MainCamera();
+        Il2CppObject *ai = AiOf(self, f), *cam = U::MainCamera();
         float k = 1.f;
         if (ai && cam) {        // full damage up to 5 m, 40 % from 20 m
             float d = U::Len(U::Pos(U::TransformOf(ai)) - U::Pos(U::TransformOf(cam)));
             k = std::clamp(1.f - (d - 5.f) / 15.f * 0.6f, 0.4f, 1.f);
         }
-        foe -= g_cfg.pvpDmgMine * k;
+        if (Def().health) f.hp -= g_cfg.pvpDmgMine * k; else f.hp = 0;
         ++hits;
-        if (foe > 0.5f) {
-            if (ai && m_Chase && !g_cfg.invisible) il2::Invoke(m_Chase, ai, nullptr);     // he turns on the attacker
-            if (ai && m_Play) il2::Invoke(m_Play, Ref(ai, O.hit), nullptr);
+        if (f.hp > 0.5f) {
+            if (ai && f.chase && !g_cfg.invisible) il2::Invoke(f.chase, ai, nullptr);     // turns on the attacker
+            if (Il2CppObject* snd = ai && m_Play ? Ref(ai, f.hit) : nullptr) il2::Invoke(m_Play, snd, nullptr);
             return;
         }
-        foe = 0;
+        f.hp = 0;
     }
-    o_GrandpaDeathS(self, mi);
+    o_DeathS[i](self, mi);
 }
+template <int I> void hk_DeathS(Il2CppObject* self, const MethodInfo* mi) { Shot(I, self, mi); }
 // In the normal game Grandpa goes to bed at some waypoints; here he just stands for a moment.
 void hk_Sleep(Il2CppObject* self, int spot, const MethodInfo* mi) {
-    Il2CppObject* ai = phase == PH_Run ? AiOf(self) : nullptr;
+    Foe& f = foes[F_Grandpa];
+    Il2CppObject* ai = phase == PH_Run ? AiOf(self, f) : nullptr;
     if (!ai) { o_Sleep(self, spot, mi); return; }
-    il2::At<bool>(ai, O.walking) = false;
-    il2::At<bool>(ai, O.idle) = true;
+    il2::At<bool>(ai, f.walking) = false;
+    il2::At<bool>(ai, f.idle) = true;
 }
-void hk_AiStart(Il2CppObject* self, const MethodInfo* mi) {
-    aiRead = On(); o_AiStart(self, mi); aiRead = false;
-    if (On()) ownReach = il2::At<float>(self, O.reach);
+template <int I> void hk_AiStart(Il2CppObject* self, const MethodInfo* mi) {
+    Foe& f = foes[I];
+    aiRead = On(); o_AiStart[I](self, mi); aiRead = false;
+    if (!On()) return;
+    if (f.lvl < 0) f.ownReach = il2::At<float>(self, f.reach);      // not after the reach was changed below
+    f.lvl = Level();
 }
-void hk_EyesUpdate(Il2CppObject* self, const MethodInfo* mi) { aiRead = On(); o_EyesUpdate(self, mi); aiRead = false; }
+template <int I> void hk_EyesUpdate(Il2CppObject* self, const MethodInfo* mi) { aiRead = On(); o_EyesUpdate[I](self, mi); aiRead = false; }
 
 // ---------------------------------------------------------------- flow
 void Reset() {
-    hp = g_cfg.pvpHpMine; foe = g_cfg.pvpHpHis;
-    mine = his = hits = hurts = 0;
-    over = won = wasDead = wasKilled = dayReady = quitting = false;
-    emptyT = shotT = npcT = goneT = 0; lastAmmo = 2.f; huntT = 6.f;
-    il2::GcFree(aiH); aiH = 0;
+    hp = g_cfg.pvpHpMine; gameClock = 0;
+    mine = his = hits = hurts = 0; wave = 1; lives = kWaveLives;
+    over = won = record = cheated = wasDead = dayReady = hidden = quitting = false;
+    emptyT = shotT = npcT = 0; lastAmmo = 2.f;
+    for (Foe& f : foes) {
+        il2::GcFree(f.aiH); f.aiH = 0;
+        Heal(f); f.goneT = 0; f.huntT = 6.f; f.wasKilled = false; f.doneWave = 0;
+    }
     msg.clear(); msgT = 0; giveNow = greeted = false;
 }
 void Publish() {
     Il2CppObject* st = il2::GcGet(statusH);
     std::lock_guard<std::mutex> lk(g_snap.mtx);
     PvpSnap& s = g_snap.pvp;
-    s.on = On(); s.fight = phase == PH_Run && il2::Alive(st);
-    s.hp = hp; s.hpMax = g_cfg.pvpHpMine; s.foe = foe; s.foeMax = g_cfg.pvpHpHis;
-    s.mine = mine; s.his = his; s.need = g_cfg.pvpRounds;
-    s.over = over; s.won = won; s.hits = hits; s.hurts = hurts;
-    s.respawn = wasKilled && !over ? std::max(0.f, g_cfg.pvpRespawn - goneT) : 0.f;
+    s.on = On(); s.fight = phase == PH_Run && il2::Alive(st); s.mode = mode;
+    s.hp = hp; s.hpMax = g_cfg.pvpHpMine;
+    for (int i = 0; i < 2; ++i) {
+        const Foe& f = foes[i];
+        bool wait = mode == GM_Waves && f.doneWave == wave;     // dead until the wave is over
+        s.foe[i].on = Plays(i); s.foe[i].hp = f.hp; s.foe[i].hpMax = f.hpMax;
+        s.foe[i].respawn = f.wasKilled && !over && !wait ? std::max(0.f, g_cfg.pvpRespawn - f.goneT) : 0.f;
+    }
+    s.mine = mine; s.his = his; s.need = g_cfg.pvpRounds; s.wave = wave; s.lives = lives;
+    s.clock = mode == GM_Time ? std::max(0.f, kTimeAttack - gameClock) : gameClock; s.hidden = hidden;
+    s.over = over; s.won = won; s.record = record; s.cheated = cheated; s.hits = hits; s.hurts = hurts;
     s.ammo = (int)std::lround(lastAmmo); s.dead = wasDead;
     s.msg = msgT > 0 ? msg : std::string(); s.msgT = msgT;
 }
 void Off(const char* why) {
     if (!On()) return;
     phase = PH_Off;
-    il2::GcFree(statusH); il2::GcFree(aiH); il2::GcFree(oldH); statusH = aiH = oldH = 0;
+    il2::GcFree(statusH); il2::GcFree(oldH); statusH = oldH = 0;
+    for (Foe& f : foes) { il2::GcFree(f.aiH); f.aiH = 0; }
     LOG("pvp: off (%s)", why);
     Publish();
 }
 bool PauseAlive() { return pz::selfH && il2::Alive(il2::GcGet(pz::selfH)) && U::FrameCount() - pz::lastFrame <= 10; }
 
-void Start() {
-    if (!ready) { Toast("Режим PvP не работает с этой версией игры", TK_Error, TC_Game); return; }
+// again: another match of the mode being played, whatever is chosen in the menu now
+void Start(bool again) {
+    if (!ready) { Toast("Режимы не работают с этой версией игры", TK_Error, TC_Game); return; }
     Il2CppObject* mm = g_inMenu ? il2::GcGet(g_mainMenuH) : nullptr;
     const MethodInfo* play = il2::Method(k_MainMenu, "OnClickPlay", 0);
+    auto begin = [&](int scene) {
+        if (!again) mode = std::clamp(g_cfg.pvpMode, 0, GM_Count - 1);
+        levelScene = scene;
+        for (Foe& f : foes) f.lvl = -1;
+        Reset(); phase = PH_Loading; loadAt = GetTickCount64();
+    };
     if (g_inGame && PauseAlive()) {
         if (pz::leaving) return;
         Il2CppArray* a = U::FindObjectsOfType(k_PlayerStatus);
         il2::GcFree(oldH);
         oldH = il2::ArrayLen(a) > 0 ? il2::GcNew((Il2CppObject*)a->items[0]) : 0;
-        levelScene = U::ActiveSceneIndex();
-        Reset(); phase = PH_Loading; loadAt = GetTickCount64();
+        begin(U::ActiveSceneIndex());
         pz::after.push_back([] { pz::Do(BA_Restart); });        // the game's own Restart Run: it also ends the pause
     } else if (il2::Alive(mm) && play) {
         if (phase == PH_Loading) return;
-        levelScene = -1;
         il2::GcFree(oldH); oldH = 0;
-        Reset(); phase = PH_Loading; loadAt = GetTickCount64();
+        begin(-1);
         il2::Invoke(play, mm, nullptr);
     } else { Toast("Откройте главное меню или начните забег", TK_Warning, TC_Game); return; }
-    LOG("pvp: starting (level %d, first to %d)", g_cfg.pvpLevel, g_cfg.pvpRounds);
+    LOG("pvp: starting mode %d (level %d, first to %d)", mode, g_cfg.pvpLevel, g_cfg.pvpRounds);
     Publish();
 }
 void Leave() {
@@ -203,7 +259,11 @@ void Leave() {
 
 void Finish(bool victory) {
     over = true; won = victory;
-    LOG("pvp: match over %d:%d", mine, his);
+    auto best = [&](auto& top, auto now) { if (!cheated && now > top) { top = now; record = true; ConfigMarkDirty(); } };
+    if (mode == GM_Waves) best(g_cfg.pvpBestWave, wave);
+    if (mode == GM_Time) best(g_cfg.pvpBestKills, mine);
+    if (mode == GM_Survive) best(g_cfg.pvpBestTime, gameClock);
+    LOG("pvp: over, mode %d score %d:%d wave %d time %.0f record %d cheats %d", mode, mine, his, wave, gameClock, record, cheated);
 }
 
 void GiveGun(Il2CppObject* pick) {
@@ -227,7 +287,7 @@ void Weapon(Il2CppObject* pick, float dt) {
     }
     giveNow = false;
     float& ammo = il2::At<float>(pick, O.ammo);
-    if (ammo < lastAmmo - 0.5f) { shotT = 0; huntT = 0; }      // Grandpa hears the shot
+    if (ammo < lastAmmo - 0.5f) { shotT = 0; for (Foe& f : foes) f.huntT = 0; }      // the shot is heard
     shotT += dt;
     lastAmmo = ammo;
     if (ammo > 1.5f || shotT < 0.8f) return;
@@ -248,7 +308,7 @@ void Weapon(Il2CppObject* pick, float dt) {
 
 void RemoveOthers() {
     for (auto& n : g_npcClasses) {
-        if (n.type == 1 || n.type == 7) continue;       // Grandpa; the crow only guards its nest
+        if (n.type == 1 || n.type == 7 || (n.type == 0 && Def().granny)) continue;       // the crow only guards its nest
         Il2CppArray* a = U::FindObjectsOfType(n.klass);
         for (int i = 0; i < il2::ArrayLen(a); ++i) {
             Il2CppObject* go = U::GameObjectOf((Il2CppObject*)a->items[i]);
@@ -259,44 +319,78 @@ void RemoveOthers() {
     }
 }
 
-void Grandpa(Il2CppObject* ec, float dt, bool dead) {
-    Il2CppObject *go = Ref(ec, O.grandpa), *ai = AiOf(ec);
+// Back in g_cfg.pvpRespawn seconds, or not at all.
+void ReturnIn(Il2CppObject* ec, Foe& f, bool never) {
+    il2::At<float>(ec, f.timerMax) = never ? 1e9f : g_cfg.pvpRespawn;
+    il2::At<float>(ec, f.timer) = 0.f;
+    f.goneT = 0;
+}
+void Killed(Il2CppObject* ec, Foe& f) {
+    f.hp = 0; f.doneWave = wave;
+    ++mine;
+    if (Def().rounds && mine >= g_cfg.pvpRounds) Finish(true); else Say(f.dead);
+    if (g_cfg.pvpHeal && Def().health) hp = g_cfg.pvpHpMine;
+    ReturnIn(ec, f, over || mode == GM_Waves);
+    if (Il2CppObject* t = Ref(ec, f.gone)) {      // the game's line says how long its own difficulty would take
+        char b[64];
+        const char* who = &f == &foes[F_Granny] ? "Granny" : "Grandpa";
+        if (over || mode == GM_Waves) snprintf(b, sizeof b, "%s is gone ", who);
+        else snprintf(b, sizeof b, "%s will be back in %.0f seconds ", who, g_cfg.pvpRespawn);
+        U::SetTextOf(t, b);
+    }
+}
+
+void Enemy(Il2CppObject* ec, int i, float dt, bool dead) {
+    Foe& f = foes[i];
+    Il2CppObject *go = Ref(ec, f.go), *ai = AiOf(ec, f);
     if (!go || !ai) return;
-    bool killed = il2::At<bool>(ec, O.killed);
-    if (killed && !wasKilled) {
-        goneT = 0; foe = 0;
-        if (!over && !dead) {
-            ++mine;
-            if (mine >= g_cfg.pvpRounds) Finish(true); else Say("Дед повержен");
-            if (g_cfg.pvpHeal) hp = g_cfg.pvpHpMine;
-        }
-        il2::At<float>(ec, O.timerMax) = over ? 1e9f : g_cfg.pvpRespawn;
-        il2::At<float>(ec, O.timer) = 0.f;
-        if (Il2CppObject* t = Ref(ec, O.gone)) {      // the game's line says how long its own difficulty would take
-            char b[64]; snprintf(b, sizeof b, over ? "Grandpa is gone " : "Grandpa will be back in %.0f seconds ", g_cfg.pvpRespawn);
-            U::SetTextOf(t, b);
-        }
+    bool killed = il2::At<bool>(ec, f.killed);
+    if (killed && !f.wasKilled) {
+        if (!over && !dead && Plays(i)) Killed(ec, f);
+        else ReturnIn(ec, f, over);
     }
-    if (killed) goneT += dt;
-    if (!killed && wasKilled) {
-        foe = g_cfg.pvpHpHis; huntT = 3.f;
-        if (i_Find && fb::destroy) if (Il2CppObject* r = i_Find(il2::Str("GranpaRagdoll(Clone)"))) fb::destroy(r, 0.f);
+    if (killed) f.goneT += dt;
+    if (!killed && f.wasKilled) {
+        Heal(f); f.huntT = 3.f;
+        Il2CppObject* doll = Ref(ec, f.doll);
+        if (doll && i_Find && fb::destroy) if (Il2CppObject* r = i_Find(il2::Str((U::Name(doll) + "(Clone)").c_str()))) fb::destroy(r, 0.f);
     }
-    wasKilled = killed;
-    if (over) { if (!won && dayReady && !dead && U::ActiveSelf(go)) U::SetActive(go, false); return; }
+    f.wasKilled = killed;
+    if (over) {
+        if (killed) il2::At<float>(ec, f.timerMax) = 1e9f;
+        else if (dayReady && !dead && U::ActiveSelf(go)) U::SetActive(go, false);
+        return;
+    }
+    if (!Plays(i)) { if (Def().granny && U::ActiveSelf(go)) U::SetActive(go, false); return; }
+    if (mode == GM_Waves && i == F_Granny && !killed && !dead && dayReady && !U::ActiveSelf(go)) {     // she joins
+        U::SetActive(go, true);
+        Heal(f); f.huntT = 3.f;
+        LOG("pvp: Granny joins");
+    }
     if (killed || !U::ActiveInHierarchy(go)) return;
-    // the shotgun object is what makes him shoot instead of using the cane
-    Il2CppObject* gun = Ref(ai, O.shotgun);
-    if (gun && !U::ActiveSelf(gun)) U::SetActive(gun, true);
-    il2::At<float>(ai, O.reach) = g_cfg.pvpGrab ? ownReach : -1.f;
-    huntT -= dt;
+    if (f.lvl >= 0 && f.lvl != Level() && f.start) il2::Invoke(f.start, ai, nullptr);      // Start only reads the difficulty: speeds and reaction
+    if (i == F_Grandpa && Def().gun) {
+        // the shotgun object is what makes him shoot instead of using the cane
+        Il2CppObject* gun = Ref(ai, O.shotgun);
+        if (gun && !U::ActiveSelf(gun)) U::SetActive(gun, true);
+        il2::At<float>(ai, f.reach) = g_cfg.pvpGrab ? f.ownReach : -1.f;
+    }
+    f.huntT -= dt;
     auto flag = [&](int off) -> bool& { return il2::At<bool>(ai, off); };
-    if (!g_cfg.pvpHunt || g_cfg.invisible || huntT > 0 || !dayReady || dead || flag(O.chasing) || flag(O.dying) || flag(O.caught) || flag(O.blind)) return;
-    Il2CppObject* pl = Ref(ai, O.player);
+    if (!g_cfg.pvpHunt && mode != GM_Survive) return;
+    if (g_cfg.invisible || hidden || f.huntT > 0 || !dayReady || dead || flag(f.chasing) || flag(f.dying) || flag(f.caught) || flag(f.blind)) return;
+    Il2CppObject* pl = Ref(ai, f.player);
     if (!pl) return;
-    huntT = 4.f;
-    il2::At<V3>(ai, O.target) = U::Pos(pl);
-    flag(O.walking) = true; flag(O.idle) = flag(O.searching) = flag(O.sound) = false;
+    f.huntT = 4.f;
+    il2::At<V3>(ai, f.target) = U::Pos(pl);
+    flag(f.walking) = true; flag(f.idle) = flag(f.searching) = flag(f.sound) = false;
+}
+
+void NextWave(Il2CppObject* ec) {
+    for (int i = 0; i < 2; ++i) if (Plays(i) && foes[i].doneWave != wave) return;
+    ++wave;
+    for (Foe& f : foes) if (il2::At<bool>(ec, f.killed)) ReturnIn(ec, f, false);
+    Say("Волна " + std::to_string(wave));
 }
 
 void Tick(float dt) {
@@ -305,7 +399,7 @@ void Tick(float dt) {
         bool old = il2::Alive(il2::GcGet(oldH));       // the level being left is still there
         if (LevelLeft()) { Off("main menu"); return; }
         if (!old && g_inGame && !g_inMenu) phase = PH_Run;
-        else if (GetTickCount64() - loadAt > (old ? 20000u : 120000u)) { Off("the level did not load"); Toast("Не удалось запустить режим PvP", TK_Error, TC_Game); return; }
+        else if (GetTickCount64() - loadAt > (old ? 20000u : 120000u)) { Off("the level did not load"); Toast("Не удалось запустить режим", TK_Error, TC_Game); return; }
     }
     if (phase == PH_Run && (LevelLeft() || (g_inMenu && !g_inGame))) { Off("main menu"); return; }
     if (phase != PH_Run) { Publish(); return; }
@@ -324,22 +418,44 @@ void Tick(float dt) {
         LOG("pvp: level ready (day started %d)", dayReady);
     }
     msgT = std::max(0.f, msgT - dt);
-    if (dayReady && !greeted) { greeted = true; Say("К бою!"); }
+    if (dayReady && !greeted) { greeted = true; Say(mode == GM_Waves ? "Волна 1" : mode == GM_Survive ? "Бегите!" : "К бою!"); }
     Il2CppObject *ec = Ref(st, O.psEC), *pick = Ref(st, O.psPick), *days = Ref(st, O.psDays);
     bool dead = il2::At<bool>(st, off_killed) || il2::At<bool>(st, O.psJump);
+    hidden = false;
+    for (int off : O.psHide) hidden |= il2::At<bool>(st, off);
+    if (g_cfg.god || g_cfg.invisible || g_cfg.freezeEnemies || g_cfg.fly || g_cfg.noclip || g_cfg.speed || g_cfg.timeOn) cheated |= !over;
     if (dead && !wasDead) {
         hp = 0; dayReady = false;
-        if (!over) { ++his; if (his >= g_cfg.pvpRounds) Finish(false); else Say("Дед победил в раунде"); }
+        if (!over) {
+            ++his;
+            if (Def().rounds ? his >= g_cfg.pvpRounds : mode == GM_Survive || (mode == GM_Waves && --lives <= 0)) Finish(false);
+            else Say(mode == GM_Waves ? "Осталось жизней: " + std::to_string(lives) : Def().rounds ? "Раунд проигран" : "Вы убиты");
+        }
     }
-    if (!dead && wasDead) { hp = g_cfg.pvpHpMine; foe = g_cfg.pvpHpHis; }
+    if (!dead && wasDead) {     // a new day: both sides are whole again
+        hp = g_cfg.pvpHpMine;
+        for (Foe& f : foes) {
+            f.doneWave = 0;
+            if (ec && il2::At<bool>(ec, f.killed)) ReturnIn(ec, f, over); else Heal(f);
+        }
+    }
     wasDead = dead;
     if (days && off_curDay >= 0 && dead) il2::At<float>(days, off_curDay) = 1.f;     // there is no last day here
-    if (dt > 0 && ec) Grandpa(ec, dt, dead);
-    if (dt > 0 && pick && dayReady && !dead && !g_menuOpen) Weapon(pick, dt);
+    if (dt > 0 && !over && greeted && (mode == GM_Survive ? dayReady && !dead && !hidden : true)) {
+        int minute = (int)(gameClock / 60.f);
+        gameClock += dt;
+        if (mode == GM_Time && gameClock >= kTimeAttack) Finish(true);
+        if (mode == GM_Survive && (int)(gameClock / 60.f) > minute && Level() > std::clamp(g_cfg.pvpLevel + minute, 0, 5)) Say("Враги ускорились");
+    }
+    if (dt > 0 && ec) {
+        for (int i = 0; i < 2; ++i) if (i == F_Grandpa || Def().granny) Enemy(ec, i, dt, dead);
+        if (mode == GM_Waves && !over && !dead) NextWave(ec);
+    }
+    if (dt > 0 && pick && Def().gun && dayReady && !dead && !g_menuOpen) Weapon(pick, dt);
     if (dt > 0 && (npcT -= dt) <= 0) { npcT = 1.f; RemoveOthers(); }
     bool down[2] = {Key(VK_RETURN), Key(VK_BACK)};
     if (over && !quitting && !g_menuOpen && !pz::shown && GameFocused()) {
-        if (down[0] && !keyWas[0]) Start();
+        if (down[0] && !keyWas[0]) Start(true);
         else if (down[1] && !keyWas[1]) Leave();
     }
     keyWas[0] = down[0]; keyWas[1] = down[1];
@@ -350,41 +466,52 @@ void Tick(float dt) {
 void DayStarted(Il2CppObject* days) {
     il2::GcFree(startedH);
     startedH = il2::Alive(days) ? il2::GcNew(days) : 0;
-    if (On()) { dayReady = giveNow = true; emptyT = 0; huntT = 5.f; }
+    if (On()) { dayReady = giveNow = true; emptyT = 0; for (Foe& f : foes) f.huntT = 5.f; }
 }
 
 void Init() {
     void *ps = k_PlayerStatus, *pr = il2::Class(GAME, "", "PickRay"), *ec = il2::Class(GAME, "", "EnemyController");
-    k_AI = il2::Class(GAME, "", "AI_Grandpa");
     void* prefs = il2::Class("UnityEngine.CoreModule.dll", "UnityEngine", "PlayerPrefs");
     void* audio = il2::Class("UnityEngine.AudioModule.dll", "UnityEngine", "AudioSource");
     k_Anim = il2::Class("UnityEngine.AnimationModule.dll", "UnityEngine", "Animation");
-    const struct { int* off; void* k; const char* name; } fields[] = {
-        {&O.psPick, ps, "PickRay"}, {&O.psEC, ps, "EC"}, {&O.psDays, ps, "Days"}, {&O.psJump, ps, "IsJumpscared"}, {&O.psHurt, ps, "SoundHurt"},
-        {&O.hand, pr, "H_DSH"}, {&O.drop, pr, "Drop1"}, {&O.ammo, pr, "AmmoAmount"},
-        {&O.grandpa, ec, "Grandpa"}, {&O.killed, ec, "GrandpaKilled"}, {&O.timer, ec, "TimerGrandpaRecover"}, {&O.timerMax, ec, "MaxTimerRecoverGrandpa"}, {&O.gone, ec, "GrandpaGoneText"},
-        {&O.shotgun, k_AI, "Shotgun"}, {&O.target, k_AI, "CurrentTarget"}, {&O.player, k_AI, "Player"}, {&O.reach, k_AI, "DistanceJumpscare"}, {&O.hit, k_AI, "HitSound"},
-        {&O.dying, k_AI, "IsDying"}, {&O.caught, k_AI, "CaughtPlayer"}, {&O.blind, k_AI, "IsBlind"}, {&O.walking, k_AI, "IsWalking"}, {&O.idle, k_AI, "IsIdle"},
-        {&O.searching, k_AI, "IsSearching"}, {&O.sound, k_AI, "IsFollowingSound"}, {&O.chasing, k_AI, "IsChasing"}};
     bool ok = off_killed >= 0;
-    for (auto& f : fields) { *f.off = f.k ? il2::FieldOffset(f.k, f.name) : -1; if (*f.off < 0) { LOG("pvp: no field %s", f.name); ok = false; } }
+    auto field = [&](int& off, void* k, const char* name) { off = k ? il2::FieldOffset(k, name) : -1; if (off < 0) { LOG("pvp: no field %s", name); ok = false; } };
+    field(O.psPick, ps, "PickRay"); field(O.psEC, ps, "EC"); field(O.psDays, ps, "Days"); field(O.psJump, ps, "IsJumpscared"); field(O.psHurt, ps, "SoundHurt");
+    field(O.psHide[0], ps, "HidingUnderThings"); field(O.psHide[1], ps, "HidingInClosets"); field(O.psHide[2], ps, "HidingFromHouseEnemy");
+    field(O.hand, pr, "H_DSH"); field(O.drop, pr, "Drop1"); field(O.ammo, pr, "AmmoAmount");
+    for (int i = 0; i < 2; ++i) {
+        Foe& f = foes[i];
+        std::string who = i == F_Granny ? "Granny" : "Grandpa";
+        f.k = il2::Class(GAME, "", f.cls);
+        field(f.go, ec, who.c_str()); field(f.killed, ec, (who + "Killed").c_str()); field(f.gone, ec, (who + "GoneText").c_str());
+        field(f.timer, ec, ("Timer" + who + "Recover").c_str()); field(f.timerMax, ec, ("MaxTimerRecover" + who).c_str()); field(f.doll, ec, ("Ragdoll" + who).c_str());
+        field(f.target, f.k, "CurrentTarget"); field(f.player, f.k, "Player"); field(f.reach, f.k, "DistanceJumpscare"); field(f.hit, f.k, "HitSound");
+        field(f.dying, f.k, "IsDying"); field(f.caught, f.k, "CaughtPlayer"); field(f.blind, f.k, "IsBlind"); field(f.walking, f.k, "IsWalking"); field(f.idle, f.k, "IsIdle");
+        field(f.searching, f.k, "IsSearching"); field(f.sound, f.k, "IsFollowingSound"); field(f.chasing, f.k, "IsChasing");
+        f.start = il2::Method(f.k, "Start", 0);
+        f.chase = il2::Method(f.k, "ChaseAction", 0);
+    }
+    field(O.shotgun, foes[F_Grandpa].k, "Shotgun");
     m_PickShooty = il2::Method(pr, "PickShooty", 0);
-    m_Chase = il2::Method(k_AI, "ChaseAction", 0);
     m_Play = il2::Method(audio, "Play", 0);
     m_Clip = il2::Method(audio, "PlayClipAtPoint", 2);
     i_Find = reinterpret_cast<decltype(i_Find)>(il2::ResolveICall("UnityEngine.GameObject::Find(System.String)"));
     int hooks = 0;
     if (ok && m_PickShooty && k_Anim) {
+        void *eyes[2] = {il2::Class(GAME, "", "Eyes_Granny"), il2::Class(GAME, "", "Eyes_Grandpa")};
         hooks += Hook(il2::Fn(prefs, "GetInt", 1), reinterpret_cast<void*>(&hk_GetInt1), &o_GetInt1);
-        hooks += Hook(il2::Fn(ec, "GrandpaDeathS", 0), reinterpret_cast<void*>(&hk_GrandpaDeathS), &o_GrandpaDeathS);
+        hooks += Hook(il2::Fn(ec, "GrannyDeathS", 0), reinterpret_cast<void*>(&hk_DeathS<0>), &o_DeathS[0]);
+        hooks += Hook(il2::Fn(ec, "GrandpaDeathS", 0), reinterpret_cast<void*>(&hk_DeathS<1>), &o_DeathS[1]);
         hooks += Hook(il2::Fn(il2::Class(GAME, "", "ShootLogic"), "Update", 0), reinterpret_cast<void*>(&hk_ShootUpdate), &o_ShootUpdate);
-        hooks += Hook(il2::Fn(k_AI, "Start", 0), reinterpret_cast<void*>(&hk_AiStart), &o_AiStart);
-        hooks += Hook(il2::Fn(il2::Class(GAME, "", "Eyes_Grandpa"), "FixedUpdate", 0), reinterpret_cast<void*>(&hk_EyesUpdate), &o_EyesUpdate);
+        hooks += Hook(il2::Fn(foes[0].k, "Start", 0), reinterpret_cast<void*>(&hk_AiStart<0>), &o_AiStart[0]);
+        hooks += Hook(il2::Fn(foes[1].k, "Start", 0), reinterpret_cast<void*>(&hk_AiStart<1>), &o_AiStart[1]);
+        hooks += Hook(il2::Fn(eyes[0], "FixedUpdate", 0), reinterpret_cast<void*>(&hk_EyesUpdate<0>), &o_EyesUpdate[0]);
+        hooks += Hook(il2::Fn(eyes[1], "FixedUpdate", 0), reinterpret_cast<void*>(&hk_EyesUpdate<1>), &o_EyesUpdate[1]);
         hooks += Hook(il2::Fn(ec, "GrandpaySleep", 1), reinterpret_cast<void*>(&hk_Sleep), &o_Sleep);
         hooks += Hook(il2::Fn(prefs, "SetInt", 2), reinterpret_cast<void*>(&hk_SetInt), &o_SetInt);
         if (void* f = il2::Fn(prefs, "GetInt", 2)) Hook(f, reinterpret_cast<void*>(&hk_GetInt2), &o_GetInt2);
     }
-    ready = hooks == 7 && o_NormalDeath;
-    LOG("pvp: ready=%d fields=%d hooks=%d/7 death=%d methods=%d%d%d%d find=%d", ready, ok, hooks, o_NormalDeath != nullptr, !!m_PickShooty, !!m_Chase, !!m_Play, !!m_Clip, i_Find != nullptr);
+    ready = hooks == 10 && o_NormalDeath;
+    LOG("pvp: ready=%d fields=%d hooks=%d/10 death=%d methods=%d%d%d find=%d", ready, ok, hooks, o_NormalDeath != nullptr, !!m_PickShooty, !!m_Play, !!m_Clip, i_Find != nullptr);
 }
 } // namespace pvp

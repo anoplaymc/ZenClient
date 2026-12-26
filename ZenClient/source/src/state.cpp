@@ -300,6 +300,10 @@ Entry g_entries[] = {
     {"menu_decor", 'i', &g_cfg.menuDecor, 0, 5},
     {"menu_decor_k", 'f', &g_cfg.menuDecorK, 0.2f, 2.f},
     // PvP
+    {"pvp_mode", 'i', &g_cfg.pvpMode, 0, 6},
+    {"pvp_best_wave", 'i', &g_cfg.pvpBestWave, 0, 9999},
+    {"pvp_best_kills", 'i', &g_cfg.pvpBestKills, 0, 9999},
+    {"pvp_best_time", 'f', &g_cfg.pvpBestTime, 0.f, 86400.f},
     {"pvp_level", 'i', &g_cfg.pvpLevel, 0, 5},
     {"pvp_rounds", 'i', &g_cfg.pvpRounds, 1, 20},
     {"pvp_hp_mine", 'f', &g_cfg.pvpHpMine, 20.f, 500.f},
@@ -566,7 +570,7 @@ std::string U8(const std::wstring& w) {
 }
 // keys that describe the UI session rather than settings
 // (and the key binds: they stay the same whichever config is loaded)
-bool NotInProfile(const char* k) { return !strcmp(k, "tab") || !strcmp(k, "cui_subtab") || !strcmp(k, "profile") || !strncmp(k, "bind_", 5); }
+bool NotInProfile(const char* k) { return !strcmp(k, "tab") || !strcmp(k, "cui_subtab") || !strcmp(k, "profile") || !strncmp(k, "bind_", 5) || !strncmp(k, "pvp_best", 8); }
 
 std::string ProfilesDir() { return g_baseDir + "configs\\"; }
 std::string SafeName(std::string n) {
@@ -773,14 +777,14 @@ static std::string SettingLabel(const std::string& key) {
         {"hud_on", "Информационная панель"}, {"radar_on", "Радар"}, {"accent", "Акцентный цвет"}};
     if (auto it = exact.find(key); it != exact.end()) return it->second;
     static const std::pair<const char*, const char*> prefix[] = {{"cui_", "Интерфейс"}, {"accent_", "Акцент"}, {"menu_", "Меню"}, {"wm_", "Водяной знак"},
-        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "PvP"}};
+        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "Режимы"}};
     static const std::map<std::string, const char*> names = {
         {"menu_w", "ширина"}, {"menu_h", "высота"}, {"menu_side", "ширина боковой панели"}, {"menu_radius", "скругление"}, {"menu_dim", "затемнение игры"},
         {"menu_bg", "цвет фона"}, {"menu_anim", "анимация открытия"}, {"menu_status", "статус игры"}, {"menu_desc", "описания"}, {"menu_icons", "значки вкладок"},
         {"menu_glow", "линия сверху"}, {"menu_style", "вид"}, {"menu_col_w", "ширина колонок"}, {"menu_fold", "свёрнутые колонки"},
-        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"pvp_level", "уровень деда"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
-        {"pvp_hp_his", "здоровье деда"}, {"pvp_dmg_mine", "ваш урон"}, {"pvp_dmg_his", "урон деда"}, {"pvp_respawn", "возвращение деда"}, {"pvp_hunt", "дед ищет вас"},
-        {"pvp_grab", "захват вблизи"}, {"pvp_heal", "лечение за раунд"}, {"pvp_fx", "эффекты попаданий"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
+        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"pvp_mode", "выбранный режим"}, {"pvp_best_wave", "рекорд волн"}, {"pvp_best_kills", "рекорд на время"}, {"pvp_best_time", "рекорд выживания"}, {"pvp_level", "уровень врагов"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
+        {"pvp_hp_his", "здоровье врагов"}, {"pvp_dmg_mine", "ваш урон"}, {"pvp_dmg_his", "урон деда"}, {"pvp_respawn", "возвращение врагов"}, {"pvp_hunt", "враги ищут вас"},
+        {"pvp_grab", "захват вблизи"}, {"pvp_heal", "лечение за убийство"}, {"pvp_fx", "эффекты попаданий"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
         {"wm_status", "статус"}, {"wm_dot", "индикатор"}, {"wm_day", "день"}, {"wm_text", "текст"}, {"wm_scale", "размер"}, {"wm_alpha", "непрозрачность"},
         {"wm_frame", "время кадра"}, {"wm_graph", "график"}, {"wm_border", "рамка"}, {"wm_text_accent", "название акцентом"}, {"wm_bg", "цвет фона"},
         {"wm_off_x", "сдвиг по горизонтали"}, {"wm_off_y", "сдвиг по вертикали"}, {"esp_box", "тип рамки"}, {"esp_npc", "цвет NPC"},

@@ -1057,6 +1057,7 @@ void Watch(int frame) {
 }
 } // namespace pz
 
+#include "modes.hpp"
 #include "features_pvp.inl"
 
 // ---------------------------------------------------------------- dev commands
@@ -1535,7 +1536,7 @@ void ActionGame(int act) {
     });
 }
 
-void ActionPvp(bool start) { PostMain([start] { if (start) pvp::Start(); else pvp::Leave(); }); }
+void ActionPvp(bool start) { PostMain([start] { if (start) pvp::Start(false); else pvp::Leave(); }); }
 
 void DevPostRender(const std::string& cmd) { std::lock_guard<std::mutex> lk(g_devRenderMtx); g_devRender.push_back(cmd); }
 bool DevPopRender(std::string& out) {
