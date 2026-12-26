@@ -1,4 +1,4 @@
-ZenClient 2.1 — мод-меню для Granny Legacy
+ZenClient 2.2 — мод-меню для Granny Legacy
 ==========================================
 
 ЗАПУСК
