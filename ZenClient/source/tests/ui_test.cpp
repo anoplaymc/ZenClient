@@ -44,6 +44,8 @@ static int g_gameAct = -1, g_gameActs = 0;
 void ActionGame(int act) { g_gameAct = act; ++g_gameActs; }
 static int g_pvpStarts = 0, g_pvpLeaves = 0;
 void ActionPvp(bool start) { ++(start ? g_pvpStarts : g_pvpLeaves); }
+static int g_given = -1;
+void ActionGiveItem(int i) { g_given = i; }
 void ActionUiPress(const UiElem& e, int, float) { ++g_presses; g_pressed = e.label; }
 #else
 void ActionUiPress(const UiElem&, int, float) { ++g_presses; }
@@ -365,6 +367,17 @@ static void Clicks() {
     UiSetMenuOpen(true); Frame(5); CHECK(!UiPauseActive() && UiWantsInput()); UiSetMenuOpen(false);
     g_escBackRequest = true; FakeGame(); Frame(90); CHECK(!UiPauseActive() && !UiWantsInput() && g_customAnim < 0.01f);
     FakeMenu(true); Frame(60); CHECK(!g_pauseLook && UiCustomActive() && g_pageTexts.empty() && g_pageHistory.empty() && !g_escBackRequest);
+    // ---- items
+    Fresh(); FakeGame(); UiSetMenuOpen(true); Tab(kTabItems);
+    Btn("it0"); CHECK(g_given == 0 && g_menuOpen); Btn("it4"); CHECK(g_given == 4);
+    { auto shown = [] { int n = 0; for (int i = 0; i < kGameItemCount; ++i) { std::string f = FoldCase(g_itemFind); n += (g_itemCat < 0 || kGameItems[i].cat == g_itemCat) && (FoldCase(kGameItems[i].name).find(f) != std::string::npos || FoldCase(kGameItems[i].en).find(f) != std::string::npos); } return n; };
+      CHECK(shown() == 56);
+      Btn("itc1"); CHECK(g_itemCat == IT_Key && shown() == 11); Btn("it9"); CHECK(g_given == 9);
+      Btn("itc0"); CHECK(g_itemCat == -1);
+      strcpy(g_itemFind, " МОЛОТ "); Frame(3); CHECK(shown() == 1); int hammer = 0; while (strcmp(kGameItems[hammer].key, "Hammer")) ++hammer;
+      char id[16]; snprintf(id, sizeof id, "it%d", hammer); Btn(id); CHECK(g_given == hammer);
+      strcpy(g_itemFind, "елочный"); CHECK(shown() == 2); strcpy(g_itemFind, "CROSSBOW"); CHECK(shown() == 1); strcpy(g_itemFind, "яяя"); CHECK(shown() == 0); Frame(5); g_itemFind[0] = 0; }
+    for (int i = 0; i < kGameItemCount; ++i) for (int k = 0; k < i; ++k) CHECK(strcmp(kGameItems[i].key, kGameItems[k].key) && strcmp(kGameItems[i].name, kGameItems[k].name));
     // ---- PvP tab and its panel
     Fresh(); FakeGame(); UiSetMenuOpen(true); Tab(kTabPvp);
     Btn("pvpgo"); CHECK(g_pvpStarts == 1 && !g_menuOpen);
@@ -541,7 +554,14 @@ static void Styles(const std::string& dir) {
     for (int m = 0; m < GM_Count; ++m) { Fresh(); FakeMenu(); g_w = 860; g_h = 1000; g_menuPos = ImVec2(-1, -1); g_cfg.watermark = false; g_cfg.menuH = 950; g_cfg.tab = kTabPvp; g_cfg.pvpMode = m; UiSetMenuOpen(true); shot(90); }
     SavePng(Grid(v, 4), dir + "\\modes.png"); v.clear();
     Fresh(); g_w = 1920; g_h = 1080; UiSetMenuOpen(false); Frame(60); g_cfg.menuStyle = 1; g_cfg.tab = kTabPvp; UiSetMenuOpen(true); shot(120);
-    SavePng(v[0], dir + "\\modes_list.png");
+    SavePng(v[0], dir + "\\modes_list.png"); v.clear();
+    for (int k = 0; k < 6; ++k) {
+        Fresh(); if (k == 1) FakeMenu(); else FakeGame(); g_w = 860; g_h = k == 5 ? 480 : 1000; if (k == 5) g_w = 640; g_menuPos = ImVec2(-1, -1); g_cfg.watermark = false; g_cfg.menuH = 950; g_cfg.tab = kTabItems;
+        g_itemCat = k == 2 ? (int)IT_Weapon : -1; strcpy(g_itemFind, k == 3 ? "ключ" : k == 4 ? "qwe" : ""); g_snap.held = k == 1 ? -1 : 2; UiSetMenuOpen(true); shot(90);
+    }
+    SavePng(Grid(v, 3), dir + "\\items.png"); v.clear(); g_itemFind[0] = 0; g_itemCat = -1;
+    Fresh(); FakeGame(); g_w = 1920; g_h = 1080; UiSetMenuOpen(false); Frame(60); g_cfg.menuStyle = 1; g_cfg.tab = kTabItems; UiSetMenuOpen(true); shot(120);
+    SavePng(v[0], dir + "\\items_list.png");
 }
 #endif
 
@@ -565,7 +585,7 @@ static void Perf() {
     Fresh(); g_cfg.customUi = true; FakePause(3); run("custom pause menu"); Fresh(); FakeMenu(true); g_cfg.customUi = true;
 #endif
     UiSetMenuOpen(true);
-    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications", "tab key binds", "tab pvp"};
+    static const char* n[] = {"tab visuals", "tab player", "tab resources", "tab interface", "tab theme", "tab client", "tab configs", "tab notifications", "tab key binds", "tab pvp", "tab items"};
     for (int i = 0; i < kTabCount; ++i) { g_cfg.tab = i; run(n[i]); }
 #ifndef ZEN_BASE
     g_cfg.menuStyle = 1; run("list"); g_cfg.menuDecor = 1; run("list, New Year");

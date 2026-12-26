@@ -399,7 +399,7 @@ static void ConfigSanitize(Config& c) {
     if (!(c.animSpeed >= 0.25f && c.animSpeed <= 3.f)) c.animSpeed = 1.f;
     if (!(c.fbStrength >= 0.1f && c.fbStrength <= 3.f)) c.fbStrength = 1.f;
     for (float& x : c.accent) if (!(x >= 0 && x <= 1)) x = 0.5f;
-    if (c.tab < 0 || c.tab > 9) c.tab = 0;
+    if (c.tab < 0 || c.tab > 10) c.tab = 0;
     for (auto& e : g_entries) {
         if (!(e.lo < e.hi)) continue;
         if (e.type == 'f') { float& v = *static_cast<float*>(In(c, e)); v = v == v ? std::clamp(v, e.lo, e.hi) : e.lo; }

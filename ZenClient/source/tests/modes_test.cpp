@@ -1,4 +1,4 @@
-// Rules of the game modes without the game: the real features_pvp.inl runs against a small imitation of the level.
+// Rules of the game modes and the items without the game: the real features_pvp.inl and features_items.inl run against a small imitation of the level.
 // The imitation follows what the game's methods do (death, new day, return of the enemies); it says nothing about
 // how the real level behaves.
 //   g++ -O1 -std=c++20 -DNOMINMAX -DUNICODE -Isrc -static tests/modes_test.cpp src/state.cpp src/log.cpp -luser32 -o modes_test.exe
@@ -29,13 +29,14 @@ static const char* Keep(const std::string& s) { return g_names.insert(s).first->
 static std::vector<Il2CppObject*> g_handles{nullptr};
 static std::map<std::string, int> g_calls;
 static std::function<void(const std::string&, Obj*)> g_invoke;
+static void** g_args = nullptr;
 
 namespace il2 {
 void* Class(const char*, const char*, const char* n) { return (void*)Keep(n); }
 int FieldOffset(void*, const char* n) { return Off(n); }
 const MethodInfo* Method(void* k, const char* n, int) { static std::map<std::string, MethodInfo> m; std::string key = std::string((const char*)k) + "." + n; MethodInfo& i = m[key]; i.name = Keep(key); return &i; }
 void* Fn(void* k, const char* n, int argc) { return (void*)Keep(std::string((const char*)k) + "." + n + "/" + std::to_string(argc)); }
-Il2CppObject* Invoke(const MethodInfo* m, void* o, void**, bool* ok) { if (ok) *ok = true; ++g_calls[m->name]; if (g_invoke) g_invoke(m->name, Of(o)); return nullptr; }
+Il2CppObject* Invoke(const MethodInfo* m, void* o, void** args, bool* ok) { g_args = args; if (ok) *ok = true; ++g_calls[m->name]; if (g_invoke) g_invoke(m->name, Of(o)); return nullptr; }
 void* Unbox(Il2CppObject* o) { return o; }
 uint32_t GcNew(Il2CppObject* o) { g_handles.push_back(o); return (uint32_t)g_handles.size() - 1; }
 Il2CppObject* GcGet(uint32_t h) { return g_handles[h]; }
@@ -118,6 +119,8 @@ template <typename T> bool Hook(void* target, void*, T** orig) {
 }
 #include "../src/modes.hpp"
 #include "../src/features_pvp.inl"
+#include "../src/items.hpp"
+#include "../src/features_items.inl"
 
 int Pref(const char* k) { return pvp::hk_GetInt1(il2::Str(k), nullptr); }
 void SpeedByLevel(Il2CppObject* self, const MethodInfo*) { F<int>(Of(self), "testLevel") = Pref("Diff"); }
@@ -253,9 +256,49 @@ int main() {
     F<bool>(&L->ps, "HidingInClosets") = true; Step(20); CHECK(S().hidden && S().clock - t < 0.2f); F<bool>(&L->ps, "HidingInClosets") = false;
     Step(32); CHECK(SpeedOf(0) == 2 && SpeedOf(1) == 2); Caught(); CHECK(S().over && S().record && std::fabs(g_cfg.pvpBestTime - S().clock) < 0.1f);
 
+    // ---- items: every one gets into the hands, the one before is dropped, weapons are charged
+    pvp::Off("test"); g_cfg = Config();
+    items::Init(); CHECK(items::ready);
+    {
+        L = NewLevel(); g_scene = 1; g_inGame = true; g_inMenu = false;
+        Obj inv, list; std::vector<Obj*> defs; std::map<std::string, Obj*> hands; std::vector<std::vector<char>> names; int drops = 0;
+        for (auto& d : kGameItems) {
+            Obj* h = hands[d.key] = new Obj; h->active = false;
+            if (!strncmp(d.key, "H_", 2)) { F<Obj*>(&L->pick, d.key) = h; continue; }
+            Obj* e = new Obj; names.emplace_back(sizeof(Il2CppString) + 64); auto* n = reinterpret_cast<Il2CppString*>(names.back().data());
+            n->length = (int)strlen(d.key); for (int i = 0; i < n->length; ++i) n->chars[i] = d.key[i];
+            F<Il2CppString*>(e, "itemName") = n; F<Obj*>(e, "handObject") = h; defs.push_back(e);
+        }
+        CHECK(defs.size() == 52 && hands.size() == 56);
+        Arr arr(defs); arr.a = reinterpret_cast<Il2CppArray*>(arr.b.data());
+        il2::At<Il2CppArray*>(&list, 0x10) = arr.a; il2::At<int>(&list, 0x18) = (int)defs.size();
+        F<Obj*>(&inv, "ItemDefs") = &list; F<Obj*>(&L->pick, "Inventory") = &inv;
+        g_invoke = [&](const std::string& n, Obj*) {
+            if (n == "PickRay.CheckItemDropping") { for (auto& [k, h] : hands) if (h->active) { h->active = false; ++drops; } L->drop.active = false; }
+            if (n == "Inventory.PickupItem") { auto* s = (Il2CppString*)g_args[0]; std::string k; for (int i = 0; i < s->length; ++i) k += (char)s->chars[i]; CHECK(hands.count(k)); hands[k]->active = true; }
+        };
+        for (int i = 0; i < kGameItemCount; ++i) {
+            items::Give(i); int on = 0; for (auto& [k, h] : hands) on += h->active;
+            CHECK(on == 1 && hands[kGameItems[i].key]->active && L->drop.active && drops == i);
+            g_menuOpen = true; items::Tick(1); CHECK(g_snap.held == i); g_menuOpen = false; items::Tick(1); CHECK(g_snap.held == -1);
+        }
+        auto at = [](const char* k) { int i = 0; while (strcmp(kGameItems[i].key, k)) ++i; return i; };
+        CHECK(F<float>(&L->pick, "AmmoAmount") == 2 && F<bool>(&L->pick, "IsCharged") && F<bool>(&L->pick, "LoadedGun") && F<float>(&L->pick, "SprayLeft") == 6 && F<float>(&L->pick, "ChargePoints") == 2);
+        items::Give(at("H_CR")); F<bool>(&L->pick, "IsCharged") = false; int was = drops; items::Give(at("H_CR")); CHECK(F<bool>(&L->pick, "IsCharged") && drops == was);       // again: only charged
+        auto refused = [&](int i) { int d = drops, t = g_calls["toast"]; bool h = hands[kGameItems[i].key]->active; items::Give(i); return drops == d && g_calls["toast"] == t + 1 && hands[kGameItems[i].key]->active == h; };
+        F<bool>(&L->ps, "Killed") = true; CHECK(refused(at("Hammer"))); F<bool>(&L->ps, "Killed") = false;
+        F<bool>(&L->ps, "IsJumpscared") = true; CHECK(refused(at("Hammer"))); F<bool>(&L->ps, "IsJumpscared") = false;
+        L->pick.active = false; CHECK(refused(at("Hammer"))); L->pick.active = true;
+        il2::At<int>(&list, 0x18) = 3; CHECK(refused(at("Rat"))); il2::At<int>(&list, 0x18) = (int)defs.size();      // a level without it
+        g_inGame = false; CHECK(refused(at("Hammer"))); g_inGame = true;
+        items::Give(-1); items::Give(kGameItemCount);
+        pvp::phase = pvp::PH_Run; pvp::over = pvp::cheated = false; items::Give(at("Hammer")); CHECK(pvp::cheated); pvp::phase = pvp::PH_Off;
+        g_invoke = nullptr;
+    }
+
     // ---- a failed start does not leave the replaced settings behind
     g_cfg = Config(); pvp::Off("test"); L->ps.alive = nullptr; L = nullptr; g_scene = 0; g_inMenu = true; g_inGame = false; pvp::Start(false); CHECK(pvp::On());
     pvp::loadAt -= 200000; Step(0.1f); CHECK(!pvp::On() && Pref("Diff") == 77);
-    printf("modes: %d checks, %d failed\n", g_checks, g_failed);
+    printf("modes and items: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

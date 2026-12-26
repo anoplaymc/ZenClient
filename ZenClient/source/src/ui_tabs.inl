@@ -825,7 +825,7 @@ void TabNotify() {
 }
 
 // ================================================================== key binds tab
-const int kTabKeys = 8, kTabPvp = 9;
+const int kTabKeys = 8, kTabPvp = 9, kTabItems = 10;
 int g_bindCapture = -1;                 // the action that waits for a key
 int g_bindSure = -1; float g_bindSureT = 0.f;
 

@@ -1059,6 +1059,8 @@ void Watch(int frame) {
 
 #include "modes.hpp"
 #include "features_pvp.inl"
+#include "items.hpp"
+#include "features_items.inl"
 
 // ---------------------------------------------------------------- dev commands
 void DevLog(const char* what) { LOG("dev: %s", what); }
@@ -1256,6 +1258,7 @@ void MainTick() {
     RunMainQueue();
     pz::Watch(frame);
     pvp::Tick(dt);
+    items::Tick(dt);
 
     g_sceneTimer -= dt;
     if (g_sceneTimer <= 0) { g_sceneTimer = 0.5f; TrackScene(); }
@@ -1538,6 +1541,8 @@ void ActionGame(int act) {
 
 void ActionPvp(bool start) { PostMain([start] { if (start) pvp::Start(false); else pvp::Leave(); }); }
 
+void ActionGiveItem(int i) { PostMain([i] { items::Give(i); }); }
+
 void DevPostRender(const std::string& cmd) { std::lock_guard<std::mutex> lk(g_devRenderMtx); g_devRender.push_back(cmd); }
 bool DevPopRender(std::string& out) {
     std::lock_guard<std::mutex> lk(g_devRenderMtx);
@@ -1651,6 +1656,7 @@ bool FeaturesInit() {
     }
     Hook(il2::Fn(k_PlayerStatus, "NormalDeath", 0), reinterpret_cast<void*>(&pvp::hk_NormalDeath), &pvp::o_NormalDeath);
     pvp::Init();
+    items::Init();
     LOG("features init done (drivers ok=%d)", any ? 1 : 0);
     return any;
 }

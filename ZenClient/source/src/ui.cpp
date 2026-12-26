@@ -125,7 +125,7 @@ void TextWrapped(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* t, fl
 float WrappedHeight(ImFont* f, const char* t, float w) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, w, t).y; }
 
 // ------------------------------------------------------------------ icons (vector)
-enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS, IC_KEYS, IC_TARGET };
+enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS, IC_KEYS, IC_TARGET, IC_BOX };
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
     float th = 1.6f * S;
     switch (ic) {
@@ -208,6 +208,11 @@ void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
             float x = i == 0 ? 1.f : i == 1 ? -1.f : 0.f, y = i == 2 ? 1.f : i == 3 ? -1.f : 0.f;
             dl->AddLine(ImVec2(c.x + x * r * 0.40f, c.y + y * r * 0.40f), ImVec2(c.x + x * r * 1.02f, c.y + y * r * 1.02f), col, th);
         }
+        break;
+    case IC_BOX:
+        dl->AddRect(ImVec2(c.x - r * 0.95f, c.y - r * 0.80f), ImVec2(c.x + r * 0.95f, c.y - r * 0.28f), col, 1.5f * S, 0, th);
+        dl->AddRect(ImVec2(c.x - r * 0.78f, c.y - r * 0.28f), ImVec2(c.x + r * 0.78f, c.y + r * 0.85f), col, 1.5f * S, 0, th);
+        dl->AddLine(ImVec2(c.x - r * 0.24f, c.y + r * 0.10f), ImVec2(c.x + r * 0.24f, c.y + r * 0.10f), col, th);
         break;
     case IC_CROSS:
         dl->AddLine(ImVec2(c.x - r * 0.42f, c.y - r * 0.42f), ImVec2(c.x + r * 0.42f, c.y + r * 0.42f), col, th * 1.3f);
@@ -762,6 +767,7 @@ const TabDef kTabs[] = {
     {"Уведомления", "Вид, цвета, категории и история", IC_BELL},
     {"Кейбинды", "Действия и функции на клавишах", IC_KEYS},
     {"Режимы", "Дуэли, волны, выживание и другие режимы", IC_TARGET},
+    {"Предметы", "Любой предмет сразу в руки", IC_BOX},
 };
 const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs);
 void ThemeSection();
@@ -1110,6 +1116,8 @@ void TabClient() {
 #include "modes.hpp"
 #include "ui_modes.inl"
 #include "ui_pvp.inl"
+#include "items.hpp"
+#include "ui_items.inl"
 
 void DrawTab(int i) {
     switch (i) {
@@ -1123,6 +1131,7 @@ void DrawTab(int i) {
     case 7: TabNotify(); break;
     case kTabKeys: TabKeys(); break;
     case kTabPvp: TabModes(); break;
+    case kTabItems: TabItems(); break;
     }
 }
 

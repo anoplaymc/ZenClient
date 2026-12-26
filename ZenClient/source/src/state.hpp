@@ -279,6 +279,7 @@ struct Snapshot {
     int day = 0;                        // current day of the run (0 = unknown / not in a run)
     int dayMax = 0;                     // last day (5, or 6 with the extra day)
     PvpSnap pvp;
+    int held = -1;                      // item in the hands (kGameItems), only while the menu is open
     std::vector<UiElem> ui;
     std::vector<std::string> uiTexts;   // texts of the pause screen; "name\tvalue" = two columns
     bool uiLoading = false;
