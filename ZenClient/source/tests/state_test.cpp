@@ -2,6 +2,7 @@
 //   state_test <empty work folder> [old config.ini] [old config.json]
 #include "state.hpp"
 #include "log.hpp"
+#include "version.hpp"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -23,8 +24,19 @@ int main(int argc, char** argv) {
 
     // ---- files written by the previous version
     if (argc > 2) {
-        CHECK(CopyFileW(WidePath(argv[2]).c_str(), WidePath(g_baseDir + "config.ini").c_str(), FALSE));
         std::string before = Slurp(argv[2]);
+        // without the mark of the last reset the file is ignored, once
+        size_t mark = before.find("settings_version=");
+        if (mark != std::string::npos) before.erase(mark, before.find('\n', mark) + 1 - mark);
+        ConfigResetAll();
+        const std::string clean = ConfigToJson("");
+        g_cfg.god = true; ConfigSave(); ConfigResetAll();
+        CHECK(WriteFileUtf8(g_baseDir + "config.ini", before));
+        ConfigLoad(); CHECK(ConfigToJson("") == clean);
+        ConfigTick(5.f); CHECK(Slurp(g_baseDir + "config.ini").find("settings_version=") != std::string::npos);   // written over at once
+        g_cfg.god = true; ConfigSave(); ConfigResetAll(); ConfigLoad(); CHECK(g_cfg.god);                          // kept from now on
+        ConfigResetAll();
+        CHECK(WriteFileUtf8(g_baseDir + "config.ini", "settings_version=" + std::to_string(ZEN_SETTINGS) + "\n" + before));
         ConfigLoad();
         int lines = 0, kept = 0;
         ConfigSave();
@@ -86,7 +98,7 @@ int main(int argc, char** argv) {
                       "\"ui_rules\":{\"q\":{\"place\":1e99,\"order\":-1e99}}}", b, &err));
     CHECK(b.cfg.fov == 130.f && b.cfg.cuiBg == 0 && b.cfg.toastMute == 31 && b.cfg.speedMul == def.speedMul && b.cfg.god && Near(b.cfg.cuiShadowSize, 0.2f));
     CHECK(b.rules["q"].place == CP_Hidden && b.rules["q"].order == -1000);
-    WriteFileUtf8(g_baseDir + "config.ini", "speed_mul=nan\nfly_speed=nan\nopacity=nan\naccent_r=nan\nmenu_w=nan\nhud_scale=nan\ntab=77\nbroken line\n=\n");
+    WriteFileUtf8(g_baseDir + "config.ini", "settings_version=" + std::to_string(ZEN_SETTINGS) + "\nspeed_mul=nan\nfly_speed=nan\nopacity=nan\naccent_r=nan\nmenu_w=nan\nhud_scale=nan\ntab=77\nbroken line\n=\n");
     ConfigLoad();
     CHECK(g_cfg.speedMul == 2.f && g_cfg.flySpeed == 7.f && g_cfg.opacity == 0.95f && g_cfg.accent[0] == 0.5f && g_cfg.menuW == 640.f && g_cfg.hudScale == 0.7f && g_cfg.tab == 0);
 

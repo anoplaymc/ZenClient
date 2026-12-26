@@ -1,5 +1,6 @@
 #include "state.hpp"
 #include "log.hpp"
+#include "version.hpp"
 #include "json.hpp"
 #include <windows.h>
 #include <cstdio>
@@ -357,6 +358,16 @@ void ConfigLoad() {
     FILE* f = _wfopen(W(g_baseDir + "config.ini").c_str(), L"r");
     if (!f) { LOG("config: none, defaults"); return; }
     char line[2048];
+    // settings older than the last reset are dropped: defaults are used and written over them
+    int settings = 0;
+    while (settings == 0 && fgets(line, sizeof line, f)) sscanf(line, "settings_version=%d", &settings);
+    if (settings < ZEN_SETTINGS) {
+        fclose(f);
+        LOG("config: reset by the update (%d < %d), defaults", settings, ZEN_SETTINGS);
+        ConfigMarkDirty();
+        return;
+    }
+    rewind(f);
     while (fgets(line, sizeof line, f)) {
         size_t len = strlen(line);
         while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
@@ -395,7 +406,7 @@ void ConfigSave() {
     std::string tmp = g_baseDir + "config.ini.tmp";
     FILE* f = _wfopen(W(tmp).c_str(), L"w");
     if (!f) return;
-    fprintf(f, "; ZenClient settings (saved automatically)\n");
+    fprintf(f, "; ZenClient settings (saved automatically)\nsettings_version=%d\n", ZEN_SETTINGS);
     for (auto& e : g_entries) {
         if (e.type == 'b') fprintf(f, "%s=%d\n", e.key, *static_cast<bool*>(e.ptr) ? 1 : 0);
         else if (e.type == 'f') fprintf(f, "%s=%.4f\n", e.key, *static_cast<float*>(e.ptr));

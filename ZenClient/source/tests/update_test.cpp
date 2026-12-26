@@ -66,7 +66,7 @@ static const Files kRepo = {{".gitignore", "new"}, {"README.md", "new"}, {"ZenCl
 static const Files kResult = {{"Granny Legacy.exe", "game"}, {"UnityPlayer.dll", "unity"}, {"Granny Legacy_Data\\", ""}, {"Granny Legacy_Data\\level0", "level"}, {"my notes.txt", "mine"},
     {".gitignore", "new"}, {"README.md", "new"}, {"ZenClient.bat", "new"}, {"ZenClient.exe", "MZ new exe"}, {"update.json", kRepo.at("update.json")}, {"docs\\", ""}, {"docs\\help.txt", "help"},
     {"ZenClient\\", ""}, {"ZenClient\\ZenClient.dll", "MZ new dll"}, {"ZenClient\\fonts\\", ""}, {"ZenClient\\fonts\\b.ttf", "new font"}, {"ZenClient\\source\\", ""}, {"ZenClient\\source\\src\\", ""}, {"ZenClient\\source\\src\\ui.cpp", "code"},
-    {"ZenClient\\config.ini", "god=1"}, {"ZenClient\\unlock_backup.ini", "mine"}, {"ZenClient\\configs\\", ""}, {"ZenClient\\configs\\Мой.json", "cfg"}, {"ZenClient\\configs\\author.json", "author"}, {"ZenClient\\themes\\", ""}, {"ZenClient\\themes\\Моя.json", "theme"}};
+    {"ZenClient\\config.ini", "god=1"}, {"ZenClient\\unlock_backup.ini", "mine"}, {"ZenClient\\configs\\", ""}, {"ZenClient\\configs\\Мой.json", "cfg"}, {"ZenClient\\themes\\", ""}, {"ZenClient\\themes\\Моя.json", "theme"}};
 static Files NoWork(Files f) { for (auto it = f.begin(); it != f.end();) it = it->first.rfind("ZenClient.update", 0) == 0 ? f.erase(it) : std::next(it); return f; }
 
 static Files g_server;

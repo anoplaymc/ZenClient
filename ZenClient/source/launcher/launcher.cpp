@@ -2,6 +2,7 @@
 // (ZenClient\ZenClient.dll is loaded into the game) or as the vanilla game.
 // Works on Windows and under Steam Proton. Command line: --zen / --vanilla start immediately without the GUI.
 #include "update.hpp"
+#include "../src/version.hpp"
 #include <windows.h>
 #include <d3d11.h>
 #include <tlhelp32.h>
@@ -47,8 +48,11 @@ void LoadAccent() {
     FILE* f = _wfopen((g_dir + L"ZenClient\\config.ini").c_str(), L"r");
     if (!f) return;
     char line[256];
+    int settings = 0;
     while (fgets(line, sizeof line, f)) {
         float v;
+        sscanf(line, "settings_version=%d", &settings);
+        if (settings < ZEN_SETTINGS) continue;       // reset by an update, the client will not use it either
         if (sscanf(line, "accent_r=%f", &v) == 1) g_accent[0] = v;
         if (sscanf(line, "accent_g=%f", &v) == 1) g_accent[1] = v;
         if (sscanf(line, "accent_b=%f", &v) == 1) g_accent[2] = v;

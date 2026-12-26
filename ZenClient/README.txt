@@ -1,4 +1,4 @@
-ZenClient 2.3 — мод-меню для Granny Legacy
+ZenClient 2.5 — мод-меню для Granny Legacy
 ==========================================
 
 ЗАПУСК
@@ -136,6 +136,7 @@ Windows: просто запустите ZenClient.exe или ZenClient.bat.
      всё содержимое папки github и нажать Commit changes.
   Обновление объявляет update.json: version — новая версия, min_version — всем,
   у кого версия ниже, обновление обязательно. Файл можно править прямо на GitHub.
+  Чтобы обновление сбросило настройки у всех, увеличьте ZEN_SETTINGS в version.hpp.
 Настройки сохраняются автоматически в ZenClient\config.ini.
 Если что-то пошло не так — лог последнего запуска: ZenClient\zen.log.
 

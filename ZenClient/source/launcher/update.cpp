@@ -503,8 +503,7 @@ bool InstallZip(const std::wstring& dir, const std::string& data, const std::str
         std::wstring rel = W(name);
         std::replace(rel.begin(), rel.end(), L'/', L'\\');
         std::wstring low = Lower(rel);
-        if (low == L"zenclient\\unlock_backup.ini" || low == L"zenclient\\zen.log" || low == L"zenclient\\launcher.log") continue;   // of the author's computer
-        if (Personal(rel) && Exists(dir + rel)) continue;
+        if (Personal(rel) || low == L"zenclient\\zen.log") continue;     // the author's own settings and logs
         std::wstring to = work + L"new\\" + rel;
         MakeParents(to, dir.size());
         if (!zip.Read(name, text)) { Clear(work, true); return Fail(err, "Архив с GitHub повреждён, попробуйте ещё раз"); }
