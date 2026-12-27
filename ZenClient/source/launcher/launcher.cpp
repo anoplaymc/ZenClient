@@ -9,7 +9,6 @@
 #include <d3d11.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
-#include <shlobj.h>
 #include <string>
 #include <atomic>
 #include <thread>
@@ -330,32 +329,30 @@ void LoadNotes() {
 }
 void StartGame() { g_state = St::Starting; std::thread([] { Launch(true); }).detach(); }
 void PickChannel(int ch) { if (upd::SetChannel(ch)) g_checkFrom = g_time; }
-void OpenFolder(const std::wstring& path) { ShellExecuteW(g_hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
 const char* const kChannelName[] = {"Стабильный", "Бета-тест"};
 const char* const kChannelText[] = {"Проверенные версии", "Ранний доступ, обновления обязательны"};
 ImU32 ChannelColor(int ch) { return ch == upd::Beta ? RGBA(255, 176, 66) : RGBA(52, 211, 120); }
 
-// One line of the list. dot: colour of the channel, 0 = an action.
+// One channel in the list.
 bool ListItem(const char* id, const char* title, const char* text, ImU32 dot, bool selected, bool enabled) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, text ? 46.f : 31.f);
+    ImVec2 p = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, 46.f);
     bool pressed = ImGui::InvisibleButton(id, size) && enabled;
     float ht = Anim(ImGui::GetID(id), ImGui::IsItemHovered() && enabled ? 1.f : 0.f, 18.f), al = g_alpha * (enabled ? 1.f : 0.4f);
     ImVec2 b(p.x + size.x, p.y + size.y);
     if (selected) dl->AddRectFilled(p, b, Fade(Accent(0.14f), al), 9);
     if (ht > 0.01f) dl->AddRectFilled(p, b, Fade(RGBA(255, 255, 255, 0.07f * ht), al), 9);
-    float cy = text ? p.y + 16 : p.y + size.y * 0.5f;
-    if (dot) dl->AddCircleFilled(ImVec2(p.x + 16, cy), 4.f, Fade(dot, al), 16);
-    else dl->AddCircle(ImVec2(p.x + 16, cy), 3.f, Fade(Lerp(RGBA(120, 126, 138), Accent(), ht), al), 12, 1.4f);
+    float cy = p.y + 16;
+    dl->AddCircleFilled(ImVec2(p.x + 16, cy), 4.f, Fade(dot, al), 16);
     dl->AddText(F_Item, F_Item->FontSize, ImVec2(p.x + 32, cy - F_Item->FontSize * 0.5f), Fade(RGBA(236, 238, 242), al), title);
-    if (text) dl->AddText(F_Small, F_Small->FontSize, ImVec2(p.x + 32, p.y + 26), Fade(RGBA(150, 156, 168), al), text);
+    dl->AddText(F_Small, F_Small->FontSize, ImVec2(p.x + 32, p.y + 26), Fade(RGBA(150, 156, 168), al), text);
     if (selected) Check(dl, ImVec2(b.x - 18, p.y + size.y * 0.5f), 6, Fade(Accent(), al));
     return pressed;
 }
 
-// The list above the start button: channel of the updates and actions, in groups. Opens upwards.
-void OptionsList(ImVec2 p, ImVec2 size, const upd::Info& u, bool locked) {
+// The list above the start button: the channels of updates. Opens upwards. The chosen one again = check again.
+void ChannelList(ImVec2 p, ImVec2 size, const upd::Info& u, bool locked) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::SetCursorScreenPos(p);
     bool was = ImGui::IsPopupOpen("##list");
@@ -389,24 +386,11 @@ void OptionsList(ImVec2 p, ImVec2 size, const upd::Info& u, bool locked) {
         ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
         BlurCapture(pl);
         GlassPanel(pl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y), 15, 0.66f);
-        auto group = [&](const char* name, bool first) {
-            ImVec2 g = ImGui::GetCursorScreenPos();
-            float top = first ? 4.f : 10.f;
-            if (!first) pl->AddLine(ImVec2(g.x + 8, g.y + 4), ImVec2(wp.x + ws.x - 16, g.y + 4), Fade(RGBA(255, 255, 255, 0.07f), g_alpha));
-            pl->AddText(F_Small, F_Small->FontSize, ImVec2(g.x + 10, g.y + top), Fade(RGBA(130, 136, 148), g_alpha), name);
-            ImGui::Dummy(ImVec2(1, top + 18));
-        };
-        group("КАНАЛ ОБНОВЛЕНИЙ", true);
         for (int i = 0; i < 2; ++i) {
             ImGui::PushID(i);
-            if (ListItem("##ch", kChannelName[i], kChannelText[i], ChannelColor(i), u.channel == i, !locked) && u.channel != i) { PickChannel(i); ImGui::CloseCurrentPopup(); }
+            if (ListItem("##ch", kChannelName[i], kChannelText[i], ChannelColor(i), u.channel == i, !locked)) { PickChannel(i); ImGui::CloseCurrentPopup(); }
             ImGui::PopID();
         }
-        group("ОБНОВЛЕНИЯ", false);
-        if (ListItem("##chk", u.state == upd::State::Checking ? "Проверяю…" : "Проверить сейчас", nullptr, 0, false, !locked && u.state != upd::State::Checking)) { PickChannel(u.channel); ImGui::CloseCurrentPopup(); }
-        group("ПАПКИ", false);
-        if (ListItem("##f1", "Папка игры", nullptr, 0, false, true)) { OpenFolder(g_dir); ImGui::CloseCurrentPopup(); }
-        if (ListItem("##f2", "Конфиги и темы ZenClient", nullptr, 0, false, Exists(g_dir + L"ZenClient"))) { OpenFolder(g_dir + L"ZenClient"); ImGui::CloseCurrentPopup(); }
         g_alpha = keep;
         ImGui::EndPopup();
     }
@@ -503,7 +487,7 @@ void DrawUi() {
 
     // ---- right, at the bottom: the list and the start button
     const float playH = 76, playY = disp.y - M - playH, listH = 50, listY = playY - 12 - listH;
-    OptionsList(ImVec2(rx, listY), ImVec2(colW, listH), u, busy || updating);
+    ChannelList(ImVec2(rx, listY), ImVec2(colW, listH), u, busy || updating);
     if (u.required) {
         // takes the place of the start button until the update is installed
         if (BigButton("upd", ("Обновить до " + u.version).c_str(), u.channel == upd::Beta ? "Обновления бета-канала обязательны" : "Без него игра не запустится", ImVec2(rx, playY), ImVec2(colW, playH), true, !busy && !updating)) upd::Install();

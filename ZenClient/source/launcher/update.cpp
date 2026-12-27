@@ -276,7 +276,7 @@ bool GoodPath(const std::string& p) {
 // What belongs to the player inside ZenClient\ and is never replaced or deleted.
 bool Personal(const std::wstring& rel) {
     std::wstring l = Lower(rel);
-    return l == L"zenclient\\config.ini" || l == L"zenclient\\unlock_backup.ini" || l == L"zenclient\\launcher.log" || l == L"zenclient\\launcher.ini" ||
+    return l == L"zenclient\\config.ini" || l == L"zenclient\\unlock_backup.ini" || l == L"zenclient\\launcher.log" || l == L"zenclient\\launcher.ini" || l == L"zenclient\\launcher_ui.ini" ||
            l.rfind(L"zenclient\\configs\\", 0) == 0 || l.rfind(L"zenclient\\themes\\", 0) == 0;
 }
 
