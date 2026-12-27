@@ -83,6 +83,11 @@ using UpdateFn = void (*)(Il2CppObject*, const MethodInfo*);
 void *k_MainMenu, *k_PlayerStatus;
 int off_killed = -1, off_curDay = -1;
 uint32_t g_mainMenuH = 0;
+unsigned g_autoMask = 0;
+bool God() { return g_cfg.god; }
+bool Invis() { return g_cfg.invisible; }
+bool Frozen() { return g_cfg.freezeEnemies; }
+bool Fast() { return g_cfg.speed; }
 bool g_inMenu = false, g_inGame = false;
 struct NpcClass { void* klass; const char* label; int type; };
 std::vector<NpcClass> g_npcClasses;

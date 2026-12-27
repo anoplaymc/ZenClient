@@ -29,9 +29,9 @@ bool ItemCell(int i, ImVec2 size, bool held, bool usable) {
     bool pressed = ImGui::InvisibleButton("##b", size);
     float hv = Anim(ImGui::GetID("hv"), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f), on = Anim(ImGui::GetID("on"), held ? 1.f : 0.f, 12.f);
     ImGui::PopID();
-    float r = 9 * S, a = usable ? 1.f : 0.5f;
-    dl->AddRectFilled(p, b, A(LerpCol(LerpCol(RGBA(26, 29, 37), RGBA(38, 43, 53), hv), AccentMix(0.f), on * 0.22f)), r);
-    dl->AddRect(p, b, A(LerpCol(LerpCol(RGBA(255, 255, 255, 0.05f), Accent(0.45f), hv), Accent(0.9f), on)), r);
+    float r = CardR(-2), a = usable ? 1.f : 0.5f;
+    dl->AddRectFilled(p, b, A(LerpCol(LerpCol(Surface(2, 2, 3), Surface(14, 16, 19), hv), AccentMix(0.f), on * 0.22f)), r);
+    dl->AddRect(p, b, A(LerpCol(LerpCol(Edge(), Accent(0.45f), hv), Accent(0.9f), on)), r);
     ImU32 mark = Col3(g_cfg.espCatCol[std::clamp(d.cat, 0, (int)IT_Count - 1)]);
     dl->AddCircleFilled(ImVec2(p.x + 14 * S, p.y + size.y * 0.5f), 3.5f * S, A(WithAlpha(mark, a)), 12);
     float right = 10 * S;

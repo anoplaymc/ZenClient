@@ -61,6 +61,17 @@ const BindInfo kBinds[BA_Count] = {
     {"bind_radar", "Радар", nullptr, &Config::radarOn},
     {"bind_hud", "Информационная панель", nullptr, &Config::hudOn},
     {"bind_clean", "Чистый экран", nullptr, &Config::cleanScreen},
+    {"bind_rewind", "Перемотка назад", "Держите клавишу, чтобы вернуться по своему пути", nullptr},
+    {"bind_mark", "Поставить метку", "Запоминает место, где вы стоите", nullptr},
+    {"bind_return", "К последней метке", "Мгновенно возвращает на последнюю метку", nullptr},
+    {"bind_step_next", "Следующий шаг маршрута", nullptr, nullptr},
+    {"bind_step_back", "Предыдущий шаг маршрута", nullptr, nullptr},
+    {"bind_guide", "Проводник к цели", nullptr, &Config::guideOn},
+    {"bind_moment_save", "Сохранить момент", "Место, враги и предмет в руках", nullptr},
+    {"bind_moment_load", "Вернуться к моменту", "К выбранному во вкладке «Тренировка»", nullptr},
+    {"bind_crosshair", "Прицел", nullptr, &Config::crossOn},
+    {"bind_slot1", "Быстрый предмет 1", nullptr, nullptr}, {"bind_slot2", "Быстрый предмет 2", nullptr, nullptr}, {"bind_slot3", "Быстрый предмет 3", nullptr, nullptr},
+    {"bind_slot4", "Быстрый предмет 4", nullptr, nullptr}, {"bind_slot5", "Быстрый предмет 5", nullptr, nullptr}, {"bind_slot6", "Быстрый предмет 6", nullptr, nullptr},
 };
 
 bool KeyBindable(int vk) {
@@ -273,7 +284,17 @@ Entry g_entries[] = {
     {"wm_text_accent", 'b', &g_cfg.wmTextAccent},
     COL3("wm_bg", g_cfg.wmBgCol),
     {"wm_off_x", 'f', &g_cfg.wmOffX, -900.f, 900.f},
-    {"wm_off_y", 'f', &g_cfg.wmOffY, -500.f, 500.f},
+    {"wm_off_y", 'f', &g_cfg.wmOffY, -600.f, 600.f},
+    {"wm_note", 's', &g_cfg.wmNote}, {"wm_order", 's', &g_cfg.wmOrder}, {"wm_note_on", 'b', &g_cfg.wmNoteOn}, {"wm_date", 'b', &g_cfg.wmDate}, {"wm_run", 'b', &g_cfg.wmRun},
+    {"wm_enemy", 'b', &g_cfg.wmEnemy}, {"wm_mods", 'b', &g_cfg.wmMods}, {"wm_version", 'b', &g_cfg.wmVersion}, {"wm_time_fmt", 'i', &g_cfg.wmTimeFmt, 0, 2},
+    {"wm_graph_kind", 'i', &g_cfg.wmGraphKind, 0, 1}, {"wm_graph_w", 'f', &g_cfg.wmGraphW, 30.f, 200.f}, {"wm_column", 'b', &g_cfg.wmColumn}, {"wm_rad_on", 'b', &g_cfg.wmRadOn},
+    {"wm_upper", 'b', &g_cfg.wmUpper}, {"wm_outline", 'b', &g_cfg.wmOutline}, {"wm_pulse", 'b', &g_cfg.wmPulse}, {"wm_height", 'f', &g_cfg.wmHeight, 22.f, 64.f}, {"wm_pad", 'f', &g_cfg.wmPad, 4.f, 40.f},
+    {"wm_gap", 'f', &g_cfg.wmGap, 2.f, 30.f}, {"wm_rad", 'f', &g_cfg.wmRad, 0.f, 32.f}, {"wm_text_k", 'f', &g_cfg.wmTextK, 0.6f, 1.6f}, {"wm_space", 'f', &g_cfg.wmSpace, 0.f, 8.f},
+    {"wm_font", 'i', &g_cfg.wmFont, 0, 3}, {"wm_sep", 'i', &g_cfg.wmSep, 0, 4}, {"wm_line", 'i', &g_cfg.wmLine, 0, 4}, {"wm_icon", 'i', &g_cfg.wmIcon, 0, 10}, {"wm_fill", 'i', &g_cfg.wmFill, 0, 2},
+    COL3("wm_fill_col", g_cfg.wmFillCol), {"wm_opacity", 'f', &g_cfg.wmOpacity, 0.1f, 1.f}, {"wm_col_on", 'b', &g_cfg.wmColOn},
+    COL3("wm_col_name", g_cfg.wmNameCol), COL3("wm_col_text", g_cfg.wmTextCol), COL3("wm_col_sep", g_cfg.wmSepCol), COL3("wm_col_dot", g_cfg.wmDotCol), COL3("wm_col_edge", g_cfg.wmEdgeCol), COL3("wm_col_glow", g_cfg.wmGlowCol),
+    {"wm_fx", 'i', &g_cfg.wmFx, 0, 6}, {"wm_fx_all", 'b', &g_cfg.wmFxAll}, {"wm_fx_speed", 'f', &g_cfg.wmFxSpeed, 0.2f, 4.f}, {"wm_edge", 'i', &g_cfg.wmEdge, 0, 3}, {"wm_edge_w", 'f', &g_cfg.wmEdgeW, 1.f, 5.f},
+    {"wm_edge_a", 'f', &g_cfg.wmEdgeA, 0.f, 1.f}, {"wm_glow", 'f', &g_cfg.wmGlow, 0.f, 1.f}, {"wm_shadow", 'f', &g_cfg.wmShadow, 0.f, 1.f}, {"wm_show", 'i', &g_cfg.wmShow, 0, 3}, {"wm_enter", 'i', &g_cfg.wmEnter, 0, 1},
     {"hud_on", 'b', &g_cfg.hudOn},
     {"hud_pos", 'i', &g_cfg.hudPos, 0, 3},
     {"hud_scale", 'f', &g_cfg.hudScale, 0.7f, 1.8f},
@@ -294,11 +315,42 @@ Entry g_entries[] = {
     {"menu_desc", 'b', &g_cfg.menuDesc},
     {"menu_icons", 'b', &g_cfg.menuIcons},
     {"menu_glow", 'b', &g_cfg.menuGlow},
-    {"menu_style", 'i', &g_cfg.menuStyle, 0, 3},
-    {"menu_col_w", 'f', &g_cfg.menuColW, 280.f, 560.f},
-    {"menu_fold", 'i', &g_cfg.menuFold, 0, 1023},
+    {"menu_style", 'i', &g_cfg.menuStyle, 0, 3}, {"menu_rows", 'i', &g_cfg.menuRows, 0, 1}, {"menu_tab_h", 'f', &g_cfg.menuTabH, 30.f, 50.f}, {"menu_tab_look", 'i', &g_cfg.menuTabLook, 0, 2},
+    {"menu_group_caps", 'b', &g_cfg.menuGroupCaps}, {"menu_groups", 's', &g_cfg.menuGroups}, {"menu_group0", 's', &g_cfg.menuGroupName[0]}, {"menu_group1", 's', &g_cfg.menuGroupName[1]},
+    {"menu_group2", 's', &g_cfg.menuGroupName[2]}, {"menu_group3", 's', &g_cfg.menuGroupName[3]}, {"menu_group4", 's', &g_cfg.menuGroupName[4]},
     {"menu_decor", 'i', &g_cfg.menuDecor, 0, 5},
     {"menu_decor_k", 'f', &g_cfg.menuDecorK, 0.2f, 2.f},
+    {"menu_side_right", 'b', &g_cfg.menuSideRight},
+    {"menu_hide", 'i', &g_cfg.menuHide, 0, 2097151},
+    {"menu_order", 's', &g_cfg.menuOrder},
+    {"menu_font", 'i', &g_cfg.menuFont, 0, 6},
+    {"menu_row", 'f', &g_cfg.menuRow, 0.85f, 1.4f},
+    {"menu_gap", 'f', &g_cfg.menuGap, 0.f, 20.f},
+    {"menu_fill", 'i', &g_cfg.menuFill, 0, 1},
+    COL3("menu_bg2", g_cfg.menuBg2),
+    {"menu_fill_angle", 'f', &g_cfg.menuFillAngle, 0.f, 360.f},
+    {"menu_pattern", 'i', &g_cfg.menuPattern, 0, 3},
+    {"menu_pattern_a", 'f', &g_cfg.menuPatternA, 0.f, 0.3f},
+    {"menu_outline", 'i', &g_cfg.menuOutline, 0, 2},
+    {"menu_shadow", 'f', &g_cfg.menuShadow, 0.f, 2.f},
+    COL3("menu_text", g_cfg.menuText), COL3("menu_text2", g_cfg.menuText2), COL3("menu_card", g_cfg.menuCard),
+    {"menu_card_a", 'f', &g_cfg.menuCardA, 0.f, 1.f},
+    {"menu_card_radius", 'f', &g_cfg.menuCardRadius, 0.f, 22.f},
+    {"menu_card_border", 'f', &g_cfg.menuCardBorder, 0.f, 5.f},
+    {"menu_switch", 'i', &g_cfg.menuSwitch, 0, 3},
+    {"menu_slider", 'i', &g_cfg.menuSlider, 0, 2},
+    {"accent_rainbow", 'b', &g_cfg.accentRainbow},
+    {"accent_rainbow_speed", 'f', &g_cfg.accentRainbowSpeed, 0.1f, 5.f},
+    // blur
+    {"blur_on", 'b', &g_cfg.blurOn},
+    {"blur_power", 'f', &g_cfg.blurPower, 0.f, 1.f},
+    {"blur_tint", 'f', &g_cfg.blurTint, 0.f, 1.f},
+    {"blur_sat", 'f', &g_cfg.blurSat, 0.f, 2.f},
+    {"blur_menu", 'b', &g_cfg.blurMenu},
+    {"blur_cui", 'b', &g_cfg.blurCui},
+    {"blur_toast", 'b', &g_cfg.blurToast},
+    {"blur_hud", 'b', &g_cfg.blurHud},
+    {"blur_back", 'b', &g_cfg.blurBack},
     // PvP
     {"pvp_mode", 'i', &g_cfg.pvpMode, 0, 6},
     {"pvp_best_wave", 'i', &g_cfg.pvpBestWave, 0, 9999},
@@ -315,6 +367,33 @@ Entry g_entries[] = {
     {"pvp_grab", 'b', &g_cfg.pvpGrab},
     {"pvp_heal", 'b', &g_cfg.pvpHeal},
     {"pvp_fx", 'b', &g_cfg.pvpFx},
+    {"world_log", 'b', &g_cfg.worldLog},
+    {"rewind_speed", 'f', &g_cfg.rewindSpeed, 1.f, 8.f},
+    {"rewind_foes", 'b', &g_cfg.rewindFoes},
+    {"auto_on", 'b', &g_cfg.autoOn},
+    {"auto_rules", 's', &g_cfg.autoRules},
+    {"auto_slow", 'f', &g_cfg.autoSlow, 0.1f, 0.9f},
+    {"sense_on", 'b', &g_cfg.senseOn},
+    {"sense_dist", 'f', &g_cfg.senseDist, 5.f, 40.f},
+    // the pointer, routes, training
+    {"guide_on", 'b', &g_cfg.guideOn}, {"guide_style", 'i', &g_cfg.guideStyle, 0, 2}, {"guide_accent", 'b', &g_cfg.guideAccent}, {"guide_name", 'b', &g_cfg.guideName},
+    {"guide_dist", 'b', &g_cfg.guideDist}, {"guide_line", 'b', &g_cfg.guideLine}, COL3("guide_col", g_cfg.guideCol), {"guide_size", 'f', &g_cfg.guideSize, 0.6f, 2.f},
+    {"guide_alpha", 'f', &g_cfg.guideAlpha, 0.2f, 1.f}, {"guide_ring", 'f', &g_cfg.guideRing, 0.06f, 0.42f},
+    {"route_on", 'b', &g_cfg.routeOn}, {"route_auto", 'b', &g_cfg.routeAuto}, {"route_early", 'b', &g_cfg.routeEarly}, {"route_tell", 'b', &g_cfg.routeTell},
+    {"route_name", 's', &g_cfg.routeName}, {"route_reach", 'f', &g_cfg.routeReach, 1.f, 6.f}, {"route_panel", 'b', &g_cfg.routePanel}, {"route_texts", 'b', &g_cfg.routeTexts},
+    {"route_count", 'b', &g_cfg.routeCount}, {"route_pos", 'i', &g_cfg.routePos, 0, 3}, {"route_next", 'i', &g_cfg.routeNext, 0, 8}, {"route_scale", 'f', &g_cfg.routeScale, 0.7f, 1.8f},
+    {"route_alpha", 'f', &g_cfg.routeAlpha, 0.f, 1.f}, {"route_off_y", 'f', &g_cfg.routeOffY, 0.f, 600.f},
+    {"moment_slot", 'i', &g_cfg.momentSlot, 0, 2}, {"moment_foes", 'b', &g_cfg.momentFoes}, {"moment_item", 'b', &g_cfg.momentItem}, {"caught_act", 'i', &g_cfg.caughtAct, 0, 2},
+    {"kit_on", 'b', &g_cfg.kitOn}, {"kit_day", 'b', &g_cfg.kitDay}, {"kit_item", 's', &g_cfg.kitItem}, {"kit_mark", 's', &g_cfg.kitMark},
+    {"slot1", 's', &g_cfg.slotItem[0]}, {"slot2", 's', &g_cfg.slotItem[1]}, {"slot3", 's', &g_cfg.slotItem[2]}, {"slot4", 's', &g_cfg.slotItem[3]}, {"slot5", 's', &g_cfg.slotItem[4]}, {"slot6", 's', &g_cfg.slotItem[5]},
+    // crosshair, keys, speed
+    {"cross_on", 'b', &g_cfg.crossOn}, {"cross_style", 'i', &g_cfg.crossStyle, 0, 5}, {"cross_outline", 'b', &g_cfg.crossOutline}, {"cross_dot", 'b', &g_cfg.crossDot}, {"cross_accent", 'b', &g_cfg.crossAccent},
+    {"cross_size", 'f', &g_cfg.crossSize, 1.f, 40.f}, {"cross_thick", 'f', &g_cfg.crossThick, 1.f, 8.f}, {"cross_gap", 'f', &g_cfg.crossGap, 0.f, 24.f}, {"cross_alpha", 'f', &g_cfg.crossAlpha, 0.1f, 1.f}, COL3("cross_col", g_cfg.crossCol),
+    {"keys_on", 'b', &g_cfg.keysOn}, {"keys_move", 'b', &g_cfg.keysMove}, {"keys_extra", 'b', &g_cfg.keysExtra}, {"keys_mouse", 'b', &g_cfg.keysMouse}, {"keys_accent", 'b', &g_cfg.keysAccent},
+    {"keys_pos", 'i', &g_cfg.keysPos, 0, 3}, {"keys_look", 'i', &g_cfg.keysLook, 0, 2}, {"keys_scale", 'f', &g_cfg.keysScale, 0.6f, 2.f}, {"keys_alpha", 'f', &g_cfg.keysAlpha, 0.1f, 1.f},
+    {"keys_rad", 'f', &g_cfg.keysRad, 0.f, 20.f}, {"keys_off_x", 'f', &g_cfg.keysOffX, 0.f, 1600.f}, {"keys_off_y", 'f', &g_cfg.keysOffY, 0.f, 900.f}, COL3("keys_col", g_cfg.keysCol), {"keys_own", 's', &g_cfg.keysOwn},
+    {"speed_on", 'b', &g_cfg.speedOn}, {"speed_top", 'b', &g_cfg.speedTop}, {"speed_bar", 'b', &g_cfg.speedBar}, {"speed_accent", 'b', &g_cfg.speedAccent}, {"speed_pos", 'i', &g_cfg.speedPos, 0, 1},
+    {"speed_scale", 'f', &g_cfg.speedScale, 0.6f, 2.5f}, {"speed_off", 'f', &g_cfg.speedOff, 20.f, 400.f}, COL3("speed_col", g_cfg.speedCol),
     // hitboxes
     {"esp_npc_mask", 'i', &g_cfg.espNpcMask},
     {"esp_npc_dist", 'f', &g_cfg.espNpcDist, 5.f, 300.f},
@@ -341,7 +420,9 @@ Entry g_entries[] = {
 #define BIND(k, a) {"bind_" k, 'i', &g_cfg.binds[a], 0, 254}
     BIND("restart", BA_Restart), BIND("pause", BA_Pause), BIND("to_menu", BA_ToMenu), BIND("god", BA_God), BIND("invisible", BA_Invisible),
     BIND("freeze", BA_Freeze), BIND("fly", BA_Fly), BIND("noclip", BA_Noclip), BIND("speed", BA_Speed), BIND("fov", BA_Fov), BIND("time", BA_Time),
-    BIND("full_bright", BA_FullBright), BIND("hitboxes", BA_Hitboxes), BIND("radar", BA_Radar), BIND("hud", BA_Hud), BIND("clean", BA_Clean),
+    BIND("full_bright", BA_FullBright), BIND("hitboxes", BA_Hitboxes), BIND("radar", BA_Radar), BIND("hud", BA_Hud), BIND("clean", BA_Clean), BIND("rewind", BA_Rewind), BIND("mark", BA_Mark), BIND("return", BA_Return),
+    BIND("step_next", BA_StepNext), BIND("step_back", BA_StepBack), BIND("guide", BA_Guide), BIND("moment_save", BA_MomentSave), BIND("moment_load", BA_MomentLoad), BIND("crosshair", BA_Crosshair),
+    BIND("slot1", BA_Slot1), BIND("slot2", BA_Slot2), BIND("slot3", BA_Slot3), BIND("slot4", BA_Slot4), BIND("slot5", BA_Slot5), BIND("slot6", BA_Slot6),
 #undef BIND
     {"bind_confirm", 'b', &g_cfg.bindConfirm},
     {"bind_toast", 'b', &g_cfg.bindToast},
@@ -399,7 +480,9 @@ static void ConfigSanitize(Config& c) {
     if (!(c.animSpeed >= 0.25f && c.animSpeed <= 3.f)) c.animSpeed = 1.f;
     if (!(c.fbStrength >= 0.1f && c.fbStrength <= 3.f)) c.fbStrength = 1.f;
     for (float& x : c.accent) if (!(x >= 0 && x <= 1)) x = 0.5f;
-    if (c.tab < 0 || c.tab > 10) c.tab = 0;
+    if (c.tab < 0 || c.tab > 20) c.tab = 0;
+    if (c.autoRules.size() > 600) c.autoRules.clear();
+    if (c.menuStyle < 2) c.menuStyle = 2;              // the window and the list are gone
     for (auto& e : g_entries) {
         if (!(e.lo < e.hi)) continue;
         if (e.type == 'f') { float& v = *static_cast<float*>(In(c, e)); v = v == v ? std::clamp(v, e.lo, e.hi) : e.lo; }
@@ -423,7 +506,7 @@ static void ConfigSanitize(Config& c) {
         clampf(c.menuScale, 0.7f, 1.5f); clampf(c.menuW, 640.f, 1300.f); clampf(c.menuH, 440.f, 950.f);
         clampf(c.menuSide, 150.f, 300.f); clampf(c.menuRadius, 0.f, 32.f); clampf(c.menuDim, 0.f, 0.9f);
         for (float& x : c.menuBg) clampf(x, 0.f, 1.f);
-        clampi(c.menuAnim, 0, 3); clampi(c.menuKey, 0, 8); clampi(c.wmPos, 0, 5); clampi(c.wmStyle, 0, 2);
+        clampi(c.menuAnim, 0, 3); clampi(c.menuKey, 0, 8); clampi(c.wmPos, 0, 5); clampi(c.wmStyle, 0, 4);
         clampf(c.wmScale, 0.6f, 2.f); clampf(c.wmAlpha, 0.2f, 1.f); clampi(c.espBox, 0, 4);
         for (float& x : c.espNpcCol) clampf(x, 0.f, 1.f);
         for (float& x : c.espItemCol) clampf(x, 0.f, 1.f);
@@ -777,17 +860,33 @@ static std::string SettingLabel(const std::string& key) {
         {"hud_on", "Информационная панель"}, {"radar_on", "Радар"}, {"accent", "Акцентный цвет"}};
     if (auto it = exact.find(key); it != exact.end()) return it->second;
     static const std::pair<const char*, const char*> prefix[] = {{"cui_", "Интерфейс"}, {"accent_", "Акцент"}, {"menu_", "Меню"}, {"wm_", "Водяной знак"},
-        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "Режимы"}};
+        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "Режимы"}, {"rewind_", "Перемотка"}, {"auto_", "Автоматика"}, {"sense_", "Чутьё"}, {"world_", "Карта"}, {"blur_", "Блюр"}, {"guide_", "Проводник"}, {"route_", "Маршрут"},
+        {"moment_", "Моменты"}, {"caught_", "Тренировка"}, {"kit_", "Старт забега"}, {"slot", "Быстрые предметы"}, {"cross_", "Прицел"}, {"keys_", "Клавиши на экране"}, {"speed_", "Скорость на экране"}};
     static const std::map<std::string, const char*> names = {
         {"menu_w", "ширина"}, {"menu_h", "высота"}, {"menu_side", "ширина боковой панели"}, {"menu_radius", "скругление"}, {"menu_dim", "затемнение игры"},
         {"menu_bg", "цвет фона"}, {"menu_anim", "анимация открытия"}, {"menu_status", "статус игры"}, {"menu_desc", "описания"}, {"menu_icons", "значки вкладок"},
-        {"menu_glow", "линия сверху"}, {"menu_style", "вид"}, {"menu_col_w", "ширина колонок"}, {"menu_fold", "свёрнутые колонки"},
-        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"pvp_mode", "выбранный режим"}, {"pvp_best_wave", "рекорд волн"}, {"pvp_best_kills", "рекорд на время"}, {"pvp_best_time", "рекорд выживания"}, {"pvp_level", "уровень врагов"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
+        {"menu_glow", "линия сверху"}, {"menu_style", "вид"}, {"menu_rows", "ряды вкладок"}, {"menu_tab_h", "высота вкладок"}, {"menu_tab_look", "вид вкладок"}, {"menu_group_caps", "названия групп"},
+        {"menu_groups", "вкладки по группам"}, {"menu_group0", "название группы 1"}, {"menu_group1", "название группы 2"}, {"menu_group2", "название группы 3"}, {"menu_group3", "название группы 4"}, {"menu_group4", "название группы 5"},
+        {"guide_on", "включён"}, {"guide_style", "вид"}, {"guide_accent", "цветом акцента"}, {"guide_name", "название цели"}, {"guide_dist", "расстояние"}, {"guide_line", "линия"}, {"guide_col", "цвет"}, {"guide_size", "размер"}, {"guide_alpha", "непрозрачность"}, {"guide_ring", "стрелка от центра"},
+        {"route_on", "вести"}, {"route_auto", "переходить самому"}, {"route_early", "засчитывать взятое заранее"}, {"route_tell", "сообщать о шагах"}, {"route_name", "выбран"}, {"route_reach", "место достигнуто за"}, {"route_panel", "панель"}, {"route_texts", "пояснения"}, {"route_count", "счётчик"}, {"route_pos", "угол"}, {"route_next", "сколько шагов дальше"}, {"route_scale", "размер"}, {"route_alpha", "плотность фона"}, {"route_off_y", "отступ"},
+        {"moment_slot", "выбранный"}, {"moment_foes", "возвращать врагов"}, {"moment_item", "возвращать предмет"}, {"caught_act", "когда поймали"}, {"kit_on", "включён"}, {"kit_day", "каждый день"}, {"kit_item", "предмет"}, {"kit_mark", "метка"},
+        {"slot1", "предмет 1"}, {"slot2", "предмет 2"}, {"slot3", "предмет 3"}, {"slot4", "предмет 4"}, {"slot5", "предмет 5"}, {"slot6", "предмет 6"},
+        {"cross_on", "включён"}, {"cross_style", "форма"}, {"cross_outline", "обводка"}, {"cross_dot", "точка в центре"}, {"cross_accent", "цветом акцента"}, {"cross_size", "размер"}, {"cross_thick", "толщина"}, {"cross_gap", "просвет"}, {"cross_alpha", "непрозрачность"}, {"cross_col", "цвет"},
+        {"keys_on", "включены"}, {"keys_move", "движение"}, {"keys_extra", "Space, Shift и Ctrl"}, {"keys_mouse", "кнопки мыши"}, {"keys_accent", "цветом акцента"}, {"keys_pos", "угол"}, {"keys_look", "вид"}, {"keys_scale", "размер"}, {"keys_alpha", "непрозрачность"}, {"keys_rad", "скругление"}, {"keys_off_x", "отступ сбоку"}, {"keys_off_y", "отступ сверху или снизу"}, {"keys_col", "цвет нажатых"}, {"keys_own", "ещё клавиши"},
+        {"speed_on", "включена"}, {"speed_top", "наибольшая"}, {"speed_bar", "полоска"}, {"speed_accent", "цветом акцента"}, {"speed_pos", "место"}, {"speed_scale", "размер"}, {"speed_off", "отступ"}, {"speed_col", "цвет"},
+        {"menu_side_right", "вкладки справа"}, {"menu_hide", "скрытые вкладки"}, {"menu_order", "порядок вкладок"}, {"menu_font", "шрифт"}, {"menu_row", "высота строк"},
+        {"menu_gap", "отступ между строками"}, {"menu_fill", "заливка фона"}, {"menu_bg2", "второй цвет фона"}, {"menu_fill_angle", "угол градиента"}, {"menu_pattern", "узор"},
+        {"menu_pattern_a", "заметность узора"}, {"menu_outline", "контур окна"}, {"menu_shadow", "тень окна"}, {"menu_text", "цвет текста"}, {"menu_text2", "цвет пояснений"},
+        {"menu_card", "цвет карточек"}, {"menu_card_a", "непрозрачность карточек"}, {"menu_card_radius", "скругление карточек"}, {"menu_card_border", "рамка карточек"},
+        {"menu_switch", "вид переключателей"}, {"menu_slider", "вид ползунков"}, {"accent_rainbow", "радуга"}, {"accent_rainbow_speed", "скорость радуги"},
+        {"blur_on", "включён"}, {"blur_power", "сила"}, {"blur_tint", "плотность стекла"}, {"blur_sat", "насыщенность"}, {"blur_menu", "окно ZenClient"}, {"blur_cui", "меню игры"},
+        {"blur_toast", "уведомления"}, {"blur_hud", "водяной знак, панель и радар"}, {"blur_back", "игра за меню"},
+        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"world_log", "вести карту и журнал"}, {"rewind_speed", "скорость"}, {"rewind_foes", "вместе с врагами"}, {"auto_on", "включена"}, {"auto_rules", "правила"}, {"auto_slow", "замедление"}, {"sense_on", "включено"}, {"sense_dist", "дальность"}, {"pvp_mode", "выбранный режим"}, {"pvp_best_wave", "рекорд волн"}, {"pvp_best_kills", "рекорд на время"}, {"pvp_best_time", "рекорд выживания"}, {"pvp_level", "уровень врагов"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
         {"pvp_hp_his", "здоровье врагов"}, {"pvp_dmg_mine", "ваш урон"}, {"pvp_dmg_his", "урон деда"}, {"pvp_respawn", "возвращение врагов"}, {"pvp_hunt", "враги ищут вас"},
         {"pvp_grab", "захват вблизи"}, {"pvp_heal", "лечение за убийство"}, {"pvp_fx", "эффекты попаданий"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
         {"wm_status", "статус"}, {"wm_dot", "индикатор"}, {"wm_day", "день"}, {"wm_text", "текст"}, {"wm_scale", "размер"}, {"wm_alpha", "непрозрачность"},
         {"wm_frame", "время кадра"}, {"wm_graph", "график"}, {"wm_border", "рамка"}, {"wm_text_accent", "название акцентом"}, {"wm_bg", "цвет фона"},
-        {"wm_off_x", "сдвиг по горизонтали"}, {"wm_off_y", "сдвиг по вертикали"}, {"esp_box", "тип рамки"}, {"esp_npc", "цвет NPC"},
+        {"wm_note", "свой текст"}, {"wm_order", "порядок строк"}, {"wm_note_on", "показывать свой текст"}, {"wm_date", "дата"}, {"wm_run", "время забега"}, {"wm_enemy", "ближайший враг"}, {"wm_mods", "число функций"}, {"wm_version", "версия"}, {"wm_time_fmt", "вид времени"}, {"wm_graph_kind", "вид графика"}, {"wm_graph_w", "ширина графика"}, {"wm_column", "столбиком"}, {"wm_rad_on", "своё скругление"}, {"wm_rad", "скругление"}, {"wm_upper", "заглавные буквы"}, {"wm_outline", "обводка текста"}, {"wm_pulse", "пульсация значка"}, {"wm_height", "высота"}, {"wm_pad", "поля"}, {"wm_gap", "расстояние между строками"}, {"wm_text_k", "размер текста"}, {"wm_space", "расстояние между буквами"}, {"wm_font", "начертание"}, {"wm_sep", "разделитель"}, {"wm_line", "полоска"}, {"wm_icon", "значок"}, {"wm_fill", "заливка"}, {"wm_fill_col", "второй цвет фона"}, {"wm_opacity", "непрозрачность знака"}, {"wm_col_on", "свои цвета"}, {"wm_col_name", "цвет названия"}, {"wm_col_text", "цвет текста"}, {"wm_col_sep", "цвет разделителей"}, {"wm_col_dot", "цвет значка"}, {"wm_col_edge", "цвет рамки"}, {"wm_col_glow", "цвет свечения"}, {"wm_fx", "анимация текста"}, {"wm_fx_all", "анимация на всех строках"}, {"wm_fx_speed", "скорость анимаций"}, {"wm_edge", "вид рамки"}, {"wm_edge_w", "толщина рамки"}, {"wm_edge_a", "заметность рамки"}, {"wm_glow", "свечение"}, {"wm_shadow", "тень"}, {"wm_show", "когда показывать"}, {"wm_enter", "появление"}, {"wm_off_x", "сдвиг по горизонтали"}, {"wm_off_y", "сдвиг по вертикали"}, {"esp_box", "тип рамки"}, {"esp_npc", "цвет NPC"},
         {"esp_item_accent", "предметы акцентом"}, {"esp_item", "цвет предметов"}, {"esp_thick", "толщина линий"}, {"esp_fill", "заливка"},
         {"esp_label_scale", "размер подписей"}, {"esp_max_dist", "дальность для предметов"}, {"esp_dist", "расстояние в подписи"}, {"esp_tracers", "линии к объектам"},
         {"esp_npc_mask", "какие NPC видны"}, {"esp_npc_dist", "дальность для NPC"}, {"esp_near", "краснеют вблизи"}, {"esp_label_style", "стиль подписей"},
@@ -1118,15 +1217,15 @@ static bool NotInTheme(const char* k) {
                                  "cui_popup_primary_in", "cui_auto_more", "cui_more_label", "cui_title1", "cui_title2", "cui_tag_text", "cui_coins",
                                  "cui_pause", "cui_pause_title", "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
                                  "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status",
-                                 "menu_style", "menu_col_w", "menu_fold"};
+                                 "menu_style", "menu_rows", "menu_tab_h", "menu_tab_look", "menu_group_caps", "menu_groups", "menu_group0", "menu_group1", "menu_group2", "menu_group3", "menu_group4", "menu_side_right", "menu_hide", "menu_order", "menu_font", "menu_row", "menu_gap"};
     for (auto s : skip) if (!strcmp(k, s)) return true;
-    static const char* pre[] = {"cui_", "accent_", "menu_", "wm_bg_", "wm_style", "wm_border", "toast_anim", "toast_style", "toast_alpha"};
+    static const char* pre[] = {"cui_", "accent_", "menu_", "blur_", "wm_bg_", "wm_style", "wm_border", "toast_anim", "toast_style", "toast_alpha"};
     for (auto p : pre) if (!strncmp(k, p, strlen(p))) return false;
     return strcmp(k, "opacity") != 0;
 }
 static void CopyTheme(Config& dst, const Config& src) { for (auto& e : g_entries) if (!NotInTheme(e.key)) CopyEntry(dst, src, e); }
 
-static const char* kThemes[] = {"Midnight", "AMOLED", "Cyberpunk", "Glass", "Minimal", "Neon", "Classic", "Новый год", "Хэллоуин", "Сакура", "Матрица", "Космос"};
+static const char* kThemes[] = {"Midnight", "AMOLED", "Cyberpunk", "Glass", "Minimal", "Neon", "Classic", "Новый год", "Хэллоуин", "Сакура", "Матрица", "Космос", "Иней", "Закат", "Радуга"};
 int ThemeBuiltinCount() { return (int)std::size(kThemes); }
 const char* ThemeBuiltinName(int i) { return i >= 0 && i < ThemeBuiltinCount() ? kThemes[i] : ""; }
 
@@ -1144,7 +1243,7 @@ bool ThemeBuiltinConfig(int i, Config& out) {
     case 1:  // AMOLED
         set(c.accent, 0.90f, 0.92f, 0.95f); set(c.menuBg, 0, 0, 0); set(c.cuiPanelCol, 0, 0, 0); c.opacity = 1.f; c.menuGlow = false;
         c.cuiBg = 1; c.cuiPanelAlpha = 1.f; c.cuiGlow = 0.f; c.cuiGlowK = 0.f; c.cuiBtnStyle = 2; c.cuiBorderA = 0.8f; c.cuiShadowA = 0.f; c.cuiRadius = 10;
-        c.cuiDim = 0.45f; set(c.wmBgCol, 0, 0, 0); c.toastAlpha = 1.f; c.menuDim = 0.55f;
+        c.cuiDim = 0.45f; set(c.wmBgCol, 0, 0, 0); c.toastAlpha = 1.f; c.menuDim = 0.55f; c.blurOn = false;
         break;
     case 2:  // Cyberpunk
         set(c.accent, 0.98f, 0.92f, 0.10f); set(c.menuBg, 0.055f, 0.03f, 0.08f); set(c.cuiPanelCol, 0.06f, 0.02f, 0.10f); set(c.cuiPanelCol2, 0.02f, 0.12f, 0.16f);
@@ -1156,16 +1255,20 @@ bool ThemeBuiltinConfig(int i, Config& out) {
         set(c.accent, 0.55f, 0.82f, 1.f); set(c.menuBg, 0.09f, 0.11f, 0.15f); c.opacity = 0.72f; set(c.cuiPanelCol, 0.10f, 0.13f, 0.18f);
         c.cuiBg = 2; c.cuiPanelAlpha = 0.80f; c.cuiBtnStyle = 5; c.cuiRadius = 20; c.menuRadius = 24; c.cuiDim = 0.15f; c.cuiGlow = 0.05f; c.cuiBorderA = 1.6f;
         c.cuiPageAnim = 2; c.cuiPrimaryStyle = 1; c.toastAlpha = 0.8f; c.toastAnim = 1; set(c.wmBgCol, 0.09f, 0.11f, 0.15f); c.menuDim = 0.2f;
+        c.blurPower = 0.7f; c.blurTint = 0.42f; c.blurSat = 1.4f; c.blurHud = true; c.menuCardA = 0.75f; c.menuCardRadius = 14; c.menuCardBorder = 1.8f;
         break;
     case 4:  // Minimal
         set(c.accent, 0.86f, 0.87f, 0.90f); set(c.menuBg, 0.07f, 0.07f, 0.075f); set(c.cuiPanelCol, 0.05f, 0.05f, 0.055f); c.menuIcons = false; c.menuGlow = false;
         c.cuiBg = 0; c.cuiGlow = 0.f; c.cuiGlowK = 0.f; c.cuiBtnStyle = 4; c.cuiArrows = false; c.cuiBar = false; c.cuiRadius = 6; c.menuRadius = 10;
-        c.cuiPageAnim = 2; c.cuiStagger = false; c.cuiShadowA = 0.5f; c.wmStyle = 2; c.toastStyle = 1; c.toastAnim = 1; c.cuiPrimaryStyle = 2;
+        c.cuiPageAnim = 2; c.cuiStagger = false; c.cuiShadowA = 0.5f; c.wmStyle = 2; c.toastStyle = 1; c.toastAnim = 1; c.cuiPrimaryStyle = 2; c.blurOn = false;
         break;
     case 5:  // Neon
         set(c.accent, 0.25f, 1.f, 0.72f); set(c.menuBg, 0.025f, 0.03f, 0.05f); set(c.cuiPanelCol, 0.02f, 0.025f, 0.05f);
         c.cuiBg = 5; c.cuiBtnStyle = 7; c.cuiPrimaryStyle = 3; c.cuiPulse = true; c.cuiGlowK = 1.8f; c.cuiGlow = 0.16f; c.cuiRadius = 18; c.cuiBorderW = 1.5f;
         c.cuiPageAnim = 5; c.cuiHoverAnim = 1; c.cuiPopupAnim = 2; c.toastAnim = 2; col(CC_Title2, 1.f, 0.30f, 0.85f); col(CC_Slider, 1.f, 0.30f, 0.85f);
+        break;
+    case 6:  // Classic: as before 3.0
+        c.blurOn = false;
         break;
     case 7:  // New Year
         set(c.accent, 0.93f, 0.27f, 0.30f); set(c.menuBg, 0.045f, 0.075f, 0.11f); set(c.cuiPanelCol, 0.03f, 0.07f, 0.11f); set(c.cuiPanelCol2, 0.16f, 0.03f, 0.06f);
@@ -1184,12 +1287,26 @@ bool ThemeBuiltinConfig(int i, Config& out) {
         break;
     case 10: // Matrix
         set(c.accent, 0.20f, 1.f, 0.35f); set(c.menuBg, 0.f, 0.03f, 0.01f); set(c.cuiPanelCol, 0.f, 0.03f, 0.01f); set(c.wmBgCol, 0.f, 0.03f, 0.01f);
-        c.menuDecor = 4; c.menuRadius = 2; c.cuiBg = 1; c.cuiPattern = 2; c.cuiPatternA = 0.05f; c.cuiRadius = 0; c.cuiPopupR = 2; c.cuiBtnStyle = 2; c.cuiPrimaryStyle = 2; c.wmStyle = 1;
+        c.menuDecor = 4; c.menuRadius = 2; c.cuiBg = 1; c.cuiPattern = 2; c.cuiPatternA = 0.05f; c.cuiRadius = 0; c.cuiPopupR = 2; c.cuiBtnStyle = 2; c.cuiPrimaryStyle = 2; c.wmStyle = 1; c.blurOn = false; c.menuCardRadius = 2; c.menuSwitch = 1; c.menuSlider = 2;
         col(CC_Text, 0.72f, 1.f, 0.78f); col(CC_Title, 0.80f, 1.f, 0.85f);
         break;
     case 11: // Space
         set(c.accent, 0.60f, 0.50f, 1.f); set(c.menuBg, 0.02f, 0.02f, 0.055f); set(c.cuiPanelCol, 0.02f, 0.02f, 0.06f); set(c.wmBgCol, 0.02f, 0.02f, 0.055f);
         c.menuDecor = 5; c.menuRadius = 18; c.cuiBg = 5; c.cuiRadius = 16; c.cuiGlowK = 1.3f; c.cuiPrimaryStyle = 1; col(CC_Title2, 0.45f, 0.80f, 1.f);
+        break;
+    case 12: // Frost
+        set(c.accent, 0.62f, 0.88f, 1.f); set(c.menuBg, 0.13f, 0.18f, 0.24f); set(c.cuiPanelCol, 0.13f, 0.18f, 0.24f); set(c.wmBgCol, 0.12f, 0.17f, 0.23f); set(c.menuCard, 0.80f, 0.90f, 1.f);
+        c.blurPower = 0.85f; c.blurTint = 0.34f; c.blurSat = 0.8f; c.blurHud = true; c.menuCardA = 0.13f; c.menuCardRadius = 16; c.menuCardBorder = 2.6f; c.menuRadius = 28;
+        c.cuiBg = 2; c.cuiPanelAlpha = 0.75f; c.cuiBtnStyle = 5; c.cuiRadius = 20; c.cuiPrimaryStyle = 1; c.cuiDim = 0.12f; c.toastAlpha = 0.8f; c.menuDim = 0.15f; c.menuDecor = 1; c.menuDecorK = 0.5f;
+        break;
+    case 13: // Sunset
+        set(c.accent, 1.f, 0.56f, 0.36f); set(c.menuBg, 0.17f, 0.05f, 0.13f); set(c.menuBg2, 0.07f, 0.04f, 0.17f); set(c.cuiPanelCol, 0.17f, 0.05f, 0.13f); set(c.cuiPanelCol2, 0.06f, 0.04f, 0.17f);
+        c.menuFill = 1; c.menuFillAngle = 25; c.menuOutline = 1; c.menuCardA = 0.45f; c.menuCardRadius = 13; c.blurTint = 0.70f; c.menuRadius = 20; c.menuSlider = 1;
+        c.cuiBg = 4; c.cuiGradAngle = 25; c.cuiRadius = 16; c.cuiPrimaryStyle = 1; col(CC_Title2, 1.f, 0.56f, 0.36f); set(c.wmBgCol, 0.12f, 0.04f, 0.11f);
+        break;
+    case 14: // Rainbow
+        set(c.accent, 0.45f, 0.75f, 1.f); set(c.menuBg, 0.03f, 0.03f, 0.045f); set(c.cuiPanelCol, 0.03f, 0.03f, 0.045f); set(c.wmBgCol, 0.03f, 0.03f, 0.045f);
+        c.accentRainbow = true; c.menuOutline = 1; c.menuPattern = 1; c.menuPatternA = 0.05f; c.wmTextAccent = true; c.blurPower = 0.6f; c.cuiGlowK = 1.4f; c.cuiPrimaryStyle = 1;
         break;
     default: break;
     }
@@ -1250,8 +1367,8 @@ void ThemePushUndo() {
 size_t ThemeUndoCount() { return g_undo.size(); }
 bool ThemeUndo() {
     if (g_undo.empty()) return false;
-    // also what themes never touch (layout, texts of the custom menu), as presets and resets change it
-    for (auto& e : g_entries) if (!NotInTheme(e.key) || (!strncmp(e.key, "cui_", 4) && strcmp(e.key, "cui_subtab"))) CopyEntry(g_cfg, g_undo.back(), e);
+    // also what themes never touch (layout, texts of the custom menu, the window), as presets and resets change it
+    for (auto& e : g_entries) if (!NotInTheme(e.key) || (!strncmp(e.key, "cui_", 4) && strcmp(e.key, "cui_subtab")) || (!strncmp(e.key, "menu_", 5) && strcmp(e.key, "menu_key")) || !strncmp(e.key, "anim", 4)) CopyEntry(g_cfg, g_undo.back(), e);
     g_cfg.theme = g_undo.back().theme;
     g_undo.pop_back();
     ConfigMarkDirty();
@@ -1279,6 +1396,17 @@ void ThemePreviewEnd(bool keep) {
     }
 }
 
+// The look of the ZenClient window (not of the custom game menu) back to the defaults; the menu key stays.
+void ThemeResetWindow() {
+    if (g_preview) ThemePreviewEnd(false);
+    ThemePushUndo();
+    const Config d;
+    for (auto& e : g_entries) {
+        std::string k = e.key;
+        if ((k.rfind("menu_", 0) == 0 && k != "menu_key") || k.rfind("accent_", 0) == 0 || k.rfind("blur_", 0) == 0 || k == "opacity" || k == "animations" || k == "anim_speed") CopyEntry(g_cfg, d, e);
+    }
+    ConfigMarkDirty();
+}
 static void ApplyTheme(const Config& c, const std::string& name) {
     if (!g_preview) ThemePushUndo();
     CopyTheme(g_cfg, c);

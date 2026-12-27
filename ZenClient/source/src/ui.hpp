@@ -3,6 +3,7 @@
 void UiInit(float width, float height);
 void UiOnResize(float width, float height);
 void UiPreFrame();            // before ImGui::NewFrame (font rebuilds)
+bool UiWantsBlur();       // the look uses the blurred picture: prepare it before UiFrame
 void UiFrame(float dt);
 int UiMenuKeyVk();
 const char* UiMenuKeyName();

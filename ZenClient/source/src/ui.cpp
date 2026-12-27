@@ -4,6 +4,7 @@
 #include "features.hpp"
 #include "version.hpp"
 #include "log.hpp"
+#include "blur.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
@@ -16,6 +17,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <thread>
+#include <mutex>
 #include <deque>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -36,7 +38,16 @@ const char* MenuKeyName() { return kMenuKeys[std::clamp(g_cfg.menuKey, 0, kMenuK
 
 // ------------------------------------------------------------------ colors
 inline ImU32 RGBA(int r, int g, int b, float a = 1.f) { return IM_COL32(r, g, b, (int)(a * 255.f)); }
-inline ImVec4 AccentV(float a = 1.f) { return ImVec4(g_cfg.accent[0], g_cfg.accent[1], g_cfg.accent[2], a); }
+// The accent in use: the setting, or a moving colour (rainbow), or the one of a thumbnail being drawn.
+float g_accent[3] = {0.27f, 0.87f, 0.55f};
+void UpdateAccent() {
+    memcpy(g_accent, g_cfg.accent, sizeof g_accent);
+    if (!g_cfg.accentRainbow) return;
+    float h, s, v;
+    ImGui::ColorConvertRGBtoHSV(g_accent[0], g_accent[1], g_accent[2], h, s, v);
+    ImGui::ColorConvertHSVtoRGB(std::fmod(h + g_time * 0.06f * g_cfg.accentRainbowSpeed, 1.f), std::max(s, 0.55f), std::max(v, 0.92f), g_accent[0], g_accent[1], g_accent[2]);
+}
+inline ImVec4 AccentV(float a = 1.f) { return ImVec4(g_accent[0], g_accent[1], g_accent[2], a); }
 inline ImU32 Accent(float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(AccentV(a)); }
 inline ImU32 AccentMix(float k, float a = 1.f) {  // k>0 lighten, k<0 darken
     ImVec4 c = AccentV(a);
@@ -49,15 +60,42 @@ inline ImU32 LerpCol(ImU32 a, ImU32 b, float t) {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t, x.z + (y.z - x.z) * t, x.w + (y.w - x.w) * t));
 }
 inline ImU32 WithAlpha(ImU32 c, float a) { ImVec4 v = ImGui::ColorConvertU32ToFloat4(c); v.w *= a; return ImGui::ColorConvertFloat4ToU32(v); }
-float AccentLuma() { return 0.299f * g_cfg.accent[0] + 0.587f * g_cfg.accent[1] + 0.114f * g_cfg.accent[2]; }
+float AccentLuma() { return 0.299f * g_accent[0] + 0.587f * g_accent[1] + 0.114f * g_accent[2]; }
 ImU32 OnAccent(float a = 1.f) { return AccentLuma() > 0.6f ? RGBA(12, 14, 18, a) : RGBA(255, 255, 255, a); }
 
-const ImU32 C_TEXT = IM_COL32(236, 238, 242, 255);
-const ImU32 C_DIM = IM_COL32(140, 146, 158, 255);
-const ImU32 C_FAINT = IM_COL32(92, 98, 110, 255);
+// Texts. The ZenClient window replaces them with its own colours while it is drawn (MenuText).
+ImU32 C_TEXT = IM_COL32(236, 238, 242, 255), C_DIM = IM_COL32(140, 146, 158, 255), C_FAINT = IM_COL32(92, 98, 110, 255);
 
 float g_alpha = 1.f;  // global alpha multiplier for the menu fade
 inline ImU32 A(ImU32 c) { return WithAlpha(c, g_alpha); }
+
+struct MenuText {
+    ImU32 text = C_TEXT, dim = C_DIM, faint = C_FAINT;
+    ImVec4 im = ImGui::GetStyle().Colors[ImGuiCol_Text];
+    MenuText() {
+        const float *t = g_cfg.menuText, *d = g_cfg.menuText2;
+        C_TEXT = ImGui::ColorConvertFloat4ToU32(ImVec4(t[0], t[1], t[2], 1));
+        ImU32 nd = ImGui::ColorConvertFloat4ToU32(ImVec4(d[0], d[1], d[2], 1));
+        if (nd != C_DIM) { C_DIM = nd; C_FAINT = ImGui::ColorConvertFloat4ToU32(ImVec4(d[0] * 0.68f, d[1] * 0.68f, d[2] * 0.68f, 1)); }
+        // small print would get lost on the bright glass
+        if (g_cfg.blurOn && g_cfg.blurMenu && BlurReady()) { float k = std::clamp(0.75f - g_cfg.blurTint, 0.f, 0.45f); C_DIM = LerpCol(C_DIM, C_TEXT, k); C_FAINT = LerpCol(C_FAINT, C_TEXT, k); }
+        if (C_TEXT != text) ImGui::GetStyle().Colors[ImGuiCol_Text] = ImVec4(t[0], t[1], t[2], 1);
+    }
+    ~MenuText() { C_TEXT = text; C_DIM = dim; C_FAINT = faint; ImGui::GetStyle().Colors[ImGuiCol_Text] = im; }
+};
+
+// Cards and rows of the menu: colour (lifted by so many steps of 255), corner radius, outline, height.
+bool g_menuGlass = false;      // the window being drawn is frosted glass: its cards let the picture through
+ImU32 Surface(int r, int g, int b) {
+    const float* c = g_cfg.menuCard;
+    float a = g_cfg.menuCardA * (g_menuGlass ? 0.62f : 1.f);
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(std::clamp(c[0] + r / 255.f, 0.f, 1.f), std::clamp(c[1] + g / 255.f, 0.f, 1.f), std::clamp(c[2] + b / 255.f, 0.f, 1.f), a));
+}
+ImU32 CardCol(float hv = 0.f) { return LerpCol(Surface(0, 0, 0), Surface(6, 7, 9), hv); }
+ImU32 Edge() { return RGBA(255, 255, 255, 0.05f * g_cfg.menuCardBorder); }
+float CardR(float more = 0.f) { return g_cfg.menuCardRadius < 0.5f ? 0.f : std::max(0.f, g_cfg.menuCardRadius + more) * S; }
+float RowH(float h) { return h * S * g_cfg.menuRow; }
+float RowGap() { return g_cfg.menuGap * S; }
 
 // ------------------------------------------------------------------ animation
 // Values remember when they were last used; the ones of elements that are gone are dropped (PruneAnims).
@@ -107,7 +145,6 @@ float g_openAnim = 0.f;
 ImVec2 g_menuPos(-1, -1);
 bool g_dragging = false;
 ImVec2 g_dragOff;
-float g_tabAnim = 0.f;  // animated indicator position
 float g_contentAnim = 1.f;
 int g_lastTab = -1;
 char g_coinBuf[24] = "1000";
@@ -125,7 +162,7 @@ void TextWrapped(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* t, fl
 float WrappedHeight(ImFont* f, const char* t, float w) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, w, t).y; }
 
 // ------------------------------------------------------------------ icons (vector)
-enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS, IC_KEYS, IC_TARGET, IC_BOX };
+enum Icon { IC_EYE, IC_USER, IC_COIN, IC_LAYOUT, IC_PALETTE, IC_GEAR, IC_CHECK, IC_INFO, IC_WARN, IC_ARROW, IC_FOLDER, IC_BELL, IC_CROSS, IC_KEYS, IC_TARGET, IC_BOX, IC_HOME, IC_MAP, IC_CLOCK, IC_BOLT, IC_CHART, IC_BADGE, IC_FIND, IC_ROUTE, IC_FLAG, IC_AIM };
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
     float th = 1.6f * S;
     switch (ic) {
@@ -214,6 +251,50 @@ void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col) {
         dl->AddRect(ImVec2(c.x - r * 0.78f, c.y - r * 0.28f), ImVec2(c.x + r * 0.78f, c.y + r * 0.85f), col, 1.5f * S, 0, th);
         dl->AddLine(ImVec2(c.x - r * 0.24f, c.y + r * 0.10f), ImVec2(c.x + r * 0.24f, c.y + r * 0.10f), col, th);
         break;
+    case IC_HOME:
+        dl->PathLineTo(ImVec2(c.x - r * 1.0f, c.y - r * 0.05f)); dl->PathLineTo(ImVec2(c.x, c.y - r * 0.9f)); dl->PathLineTo(ImVec2(c.x + r * 1.0f, c.y - r * 0.05f));
+        dl->PathStroke(col, 0, th);
+        dl->PathLineTo(ImVec2(c.x - r * 0.68f, c.y - r * 0.1f)); dl->PathLineTo(ImVec2(c.x - r * 0.68f, c.y + r * 0.85f)); dl->PathLineTo(ImVec2(c.x + r * 0.68f, c.y + r * 0.85f)); dl->PathLineTo(ImVec2(c.x + r * 0.68f, c.y - r * 0.1f));
+        dl->PathStroke(col, 0, th);
+        break;
+    case IC_MAP:
+        for (int i = 0; i < 3; ++i) { float x = c.x - r * 0.95f + i * r * 0.63f, s = i & 1 ? -1.f : 1.f; ImVec2 q[4] = {{x, c.y - r * (0.72f - 0.1f * s)}, {x + r * 0.63f, c.y - r * (0.72f + 0.1f * s)}, {x + r * 0.63f, c.y + r * (0.72f - 0.1f * s)}, {x, c.y + r * (0.72f + 0.1f * s)}}; dl->AddPolyline(q, 4, col, ImDrawFlags_Closed, th * 0.9f); }
+        break;
+    case IC_CLOCK:
+        dl->PathArcTo(c, r * 0.85f, -IM_PI * 0.75f, IM_PI * 0.95f, 24); dl->PathStroke(col, 0, th);
+        dl->AddTriangleFilled(ImVec2(c.x - r * 1.0f, c.y - r * 0.85f), ImVec2(c.x - r * 0.25f, c.y - r * 0.75f), ImVec2(c.x - r * 0.85f, c.y - r * 0.15f), col);
+        dl->AddLine(c, ImVec2(c.x, c.y - r * 0.48f), col, th); dl->AddLine(c, ImVec2(c.x + r * 0.36f, c.y + r * 0.2f), col, th);
+        break;
+    case IC_BOLT: {
+        ImVec2 q[6] = {{c.x + r * 0.2f, c.y - r}, {c.x - r * 0.6f, c.y + r * 0.15f}, {c.x - r * 0.05f, c.y + r * 0.15f}, {c.x - r * 0.2f, c.y + r}, {c.x + r * 0.6f, c.y - r * 0.2f}, {c.x + r * 0.05f, c.y - r * 0.2f}};
+        dl->AddPolyline(q, 6, col, ImDrawFlags_Closed, th);
+        break;
+    }
+    case IC_CHART:
+        for (int i = 0; i < 3; ++i) dl->AddRect(ImVec2(c.x - r * 0.9f + i * r * 0.65f, c.y + r * (0.1f - 0.45f * i)), ImVec2(c.x - r * 0.45f + i * r * 0.65f, c.y + r * 0.85f), col, 1 * S, 0, th);
+        break;
+    case IC_BADGE:
+        dl->AddRect(ImVec2(c.x - r * 1.05f, c.y - r * 0.5f), ImVec2(c.x + r * 1.05f, c.y + r * 0.5f), col, r * 0.5f, 0, th);
+        dl->AddCircleFilled(ImVec2(c.x - r * 0.52f, c.y), r * 0.18f, col, 12);
+        dl->AddLine(ImVec2(c.x - r * 0.12f, c.y), ImVec2(c.x + r * 0.62f, c.y), col, th);
+        break;
+    case IC_FIND:
+        dl->AddCircle(ImVec2(c.x - r * 0.2f, c.y - r * 0.2f), r * 0.62f, col, 24, th);
+        dl->AddLine(ImVec2(c.x + r * 0.26f, c.y + r * 0.26f), ImVec2(c.x + r * 0.85f, c.y + r * 0.85f), col, th * 1.4f);
+        break;
+    case IC_ROUTE:
+        dl->AddCircle(ImVec2(c.x - r * 0.62f, c.y + r * 0.62f), r * 0.26f, col, 14, th);
+        dl->AddCircleFilled(ImVec2(c.x + r * 0.62f, c.y - r * 0.62f), r * 0.3f, col, 14);
+        dl->AddBezierCubic(ImVec2(c.x - r * 0.3f, c.y + r * 0.62f), ImVec2(c.x + r * 1.1f, c.y + r * 0.6f), ImVec2(c.x - r * 1.1f, c.y - r * 0.6f), ImVec2(c.x + r * 0.3f, c.y - r * 0.62f), col, th, 20);
+        break;
+    case IC_FLAG:
+        dl->AddLine(ImVec2(c.x - r * 0.6f, c.y - r * 0.85f), ImVec2(c.x - r * 0.6f, c.y + r * 0.9f), col, th);
+        dl->AddTriangleFilled(ImVec2(c.x - r * 0.55f, c.y - r * 0.8f), ImVec2(c.x + r * 0.8f, c.y - r * 0.35f), ImVec2(c.x - r * 0.55f, c.y + r * 0.1f), col);
+        break;
+    case IC_AIM:
+        dl->AddCircle(c, r * 0.6f, col, 24, th);
+        for (int k = 0; k < 4; ++k) { float x = k == 0 ? 1.f : k == 1 ? -1.f : 0.f, y = k == 2 ? 1.f : k == 3 ? -1.f : 0.f; dl->AddLine(ImVec2(c.x + x * r * 0.35f, c.y + y * r * 0.35f), ImVec2(c.x + x * r * 0.95f, c.y + y * r * 0.95f), col, th); }
+        break;
     case IC_CROSS:
         dl->AddLine(ImVec2(c.x - r * 0.42f, c.y - r * 0.42f), ImVec2(c.x + r * 0.42f, c.y + r * 0.42f), col, th * 1.3f);
         dl->AddLine(ImVec2(c.x + r * 0.42f, c.y - r * 0.42f), ImVec2(c.x - r * 0.42f, c.y + r * 0.42f), col, th * 1.3f);
@@ -258,8 +339,28 @@ void GradientRect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bot, floa
 }
 
 // ------------------------------------------------------------------ widgets
+void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col);
 void Switch(ImDrawList* dl, ImVec2 p, float t, float hover) {
     float w = 40 * S, h = 22 * S;
+    if (g_cfg.menuSwitch == 2) {               // check box
+        ImVec2 a(p.x + w - h, p.y), b(p.x + w, p.y + h);
+        dl->AddRectFilled(a, b, A(LerpCol(RGBA(44, 48, 58), Accent(), t)), 6 * S);
+        dl->AddRect(a, b, A(LerpCol(RGBA(255, 255, 255, 0.10f + 0.12f * hover), Accent(), t)), 6 * S, 0, 1.4f * S);
+        if (t > 0.05f) DrawIcon(dl, IC_CHECK, ImVec2(a.x + h * 0.5f, a.y + h * 0.5f), 8 * S, A(OnAccent(t)));
+        return;
+    }
+    if (g_cfg.menuSwitch == 3) {               // lamp
+        ImVec2 c(p.x + w - h * 0.5f, p.y + h * 0.5f);
+        if (t > 0.01f) dl->AddCircleFilled(c, 10 * S, A(Accent(0.22f * t)), 24);
+        dl->AddCircleFilled(c, (5 + t) * S, A(LerpCol(LerpCol(RGBA(62, 67, 80), RGBA(92, 98, 112), hover), Accent(), t)), 20);
+        return;
+    }
+    if (g_cfg.menuSwitch == 1) {               // square switch
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(LerpCol(LerpCol(RGBA(44, 48, 58), RGBA(56, 61, 73), hover), Accent(), t)), 3 * S);
+        float x = p.x + 3 * S + (w - h) * t;
+        dl->AddRectFilled(ImVec2(x, p.y + 3 * S), ImVec2(x + h - 6 * S, p.y + h - 3 * S), A(IM_COL32_WHITE), 2 * S);
+        return;
+    }
     ImU32 off = LerpCol(RGBA(44, 48, 58), RGBA(56, 61, 73), hover);
     ImU32 bg = LerpCol(off, Accent(), t);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(bg), h * 0.5f);
@@ -277,7 +378,7 @@ bool ToggleRow(const char* id, const char* title, const char* desc, bool* v, boo
     float w = ImGui::GetContentRegionAvail().x;
     float pad = 14 * S;
     float descW = w - pad * 3 - 40 * S;
-    float h = sub ? 38 * S : (desc ? std::max(56 * S, 24 * S + 10 * S + WrappedHeight(F_Small, desc, descW) + 10 * S) : 46 * S);
+    float h = sub ? RowH(38) : (desc ? std::max(RowH(56), 24 * S + 10 * S + WrappedHeight(F_Small, desc, descW) + 10 * S) : RowH(46));
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(id);
     bool pressed = ImGui::InvisibleButton("##row", ImVec2(w, h));
@@ -289,18 +390,18 @@ bool ToggleRow(const char* id, const char* title, const char* desc, bool* v, boo
     ImGui::PopID();
     ImVec2 a = ImVec2(p.x + press * 2 * S, p.y), b = ImVec2(p.x + w - press * 2 * S, p.y + h);
     if (!sub) {
-        dl->AddRectFilled(a, b, A(LerpCol(RGBA(24, 27, 34), RGBA(30, 34, 43), ht)), 11 * S);
-        dl->AddRect(a, b, A(LerpCol(RGBA(255, 255, 255, 0.05f), Accent(0.35f), t * 0.6f + ht * 0.15f)), 11 * S, 0, 1.f);
+        dl->AddRectFilled(a, b, A(CardCol(ht)), CardR());
+        dl->AddRect(a, b, A(LerpCol(Edge(), Accent(0.35f), t * 0.6f + ht * 0.15f)), CardR(), 0, 1.f);
         if (t > 0.01f) dl->AddRectFilled(ImVec2(a.x, a.y + h * 0.28f), ImVec2(a.x + 3 * S, b.y - h * 0.28f), A(Accent(t)), 2 * S);
     } else if (ht > 0.01f) {
         dl->AddRectFilled(a, b, A(RGBA(255, 255, 255, 0.03f * ht)), 8 * S);
     }
     ImFont* tf = sub ? F_Body : F_Semi;
     float ty = desc && !sub ? p.y + 11 * S : p.y + (h - tf->FontSize) * 0.5f;
-    Text(dl, tf, ImVec2(p.x + pad, ty), LerpCol(RGBA(214, 218, 226), C_TEXT, std::max(t, ht)), title);
+    Text(dl, tf, ImVec2(p.x + pad, ty), LerpCol(LerpCol(C_DIM, C_TEXT, 0.77f), C_TEXT, std::max(t, ht)), title);
     if (desc && !sub) TextWrapped(dl, F_Small, ImVec2(p.x + pad, ty + tf->FontSize + 4 * S), C_DIM, desc, descW);
     Switch(dl, ImVec2(b.x - pad - 40 * S, p.y + (h - 22 * S) * 0.5f), t, ht);
-    ImGui::Dummy(ImVec2(0, sub ? 2 * S : 6 * S));
+    ImGui::Dummy(ImVec2(0, sub ? 2 * S : RowGap()));
     return pressed;
 }
 
@@ -308,7 +409,7 @@ bool g_lastSliderActive = false;
 bool SliderRow(const char* id, const char* title, float* v, float mn, float mx, const char* fmt) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x;
-    float pad = 14 * S, h = 54 * S;
+    float pad = 14 * S, h = RowH(54);
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(id);
     ImGui::InvisibleButton("##sl", ImVec2(w, h));
@@ -326,21 +427,23 @@ bool SliderRow(const char* id, const char* title, float* v, float mn, float mx, 
     if (act) g_anim[ImGui::GetID("val")] = tv;
     float grab = Anim(ImGui::GetID("grab"), act ? 1.f : 0.f, 20.f);
     ImGui::PopID();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(LerpCol(RGBA(24, 27, 34), RGBA(30, 34, 43), ht * 0.7f)), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol(ht * 0.7f)), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     Text(dl, F_Body, ImVec2(x0, p.y + 9 * S), C_TEXT, title);
     char buf[32];
     snprintf(buf, sizeof buf, fmt, *v);
     ImVec2 vs = TextSize(F_Semi, buf);
     Text(dl, F_Semi, ImVec2(x1 - vs.x, p.y + 8 * S), Accent(), buf);
     float ty = p.y + h - 15 * S;
-    dl->AddRectFilled(ImVec2(x0, ty - 2 * S), ImVec2(x1, ty + 2 * S), A(RGBA(48, 53, 64)), 2 * S);
-    float xf = x0 + (x1 - x0) * tv;
-    dl->AddRectFilled(ImVec2(x0, ty - 2 * S), ImVec2(xf, ty + 2 * S), A(Accent()), 2 * S);
-    float kr = (6 + 2 * grab + ht) * S;
-    dl->AddCircleFilled(ImVec2(xf, ty), kr + 4 * S * grab, A(Accent(0.25f * (ht + grab) * 0.5f)), 24);
-    dl->AddCircleFilled(ImVec2(xf, ty), kr, A(IM_COL32(255, 255, 255, 255)), 24);
-    ImGui::Dummy(ImVec2(0, 6 * S));
+    float xf = x0 + (x1 - x0) * tv, bar = g_cfg.menuSlider == 1 ? 5 * S : g_cfg.menuSlider == 2 ? 1 * S : 2 * S;
+    dl->AddRectFilled(ImVec2(x0, ty - bar), ImVec2(x1, ty + bar), A(RGBA(48, 53, 64)), bar);
+    if (xf - x0 > 0.5f) dl->AddRectFilled(ImVec2(x0, ty - bar), ImVec2(g_cfg.menuSlider == 1 ? std::max(xf, x0 + bar * 2) : xf, ty + bar), A(Accent()), bar);
+    if (g_cfg.menuSlider == 0) {
+        float kr = (6 + 2 * grab + ht) * S;
+        dl->AddCircleFilled(ImVec2(xf, ty), kr + 4 * S * grab, A(Accent(0.25f * (ht + grab) * 0.5f)), 24);
+        dl->AddCircleFilled(ImVec2(xf, ty), kr, A(IM_COL32(255, 255, 255, 255)), 24);
+    } else if (g_cfg.menuSlider == 2) dl->AddRectFilled(ImVec2(xf - 2 * S, ty - (7 + grab) * S), ImVec2(xf + 2 * S, ty + (7 + grab) * S), A(LerpCol(IM_COL32_WHITE, Accent(), 0.4f * ht)), 1.5f * S);
+    ImGui::Dummy(ImVec2(0, RowGap()));
     return changed;
 }
 
@@ -358,7 +461,7 @@ bool Button(const char* id, const char* label, ImVec2 size, bool primary, ImFont
     ImGui::PopID();
     float sh = pr * 1.5f * S;
     ImVec2 a(p.x + sh, p.y + sh), b(p.x + size.x - sh, p.y + size.y - sh);
-    float r = std::min(10 * S, size.y * 0.5f);
+    float r = std::min(CardR(-1), size.y * 0.5f);
     if (primary) {
         if (ht > 0.01f) dl->AddRectFilled(ImVec2(a.x - 3 * S, a.y - 3 * S), ImVec2(b.x + 3 * S, b.y + 3 * S), A(Accent(0.18f * ht)), r + 3 * S);
         dl->AddRectFilled(a, b, A(AccentMix(0.10f * ht)), r);
@@ -366,7 +469,7 @@ bool Button(const char* id, const char* label, ImVec2 size, bool primary, ImFont
         ImVec2 ts = TextSize(font, label);
         Text(dl, font, ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), OnAccent(), label);
     } else {
-        dl->AddRectFilled(a, b, A(LerpCol(RGBA(34, 38, 47), RGBA(44, 49, 60), ht)), r);
+        dl->AddRectFilled(a, b, A(LerpCol(Surface(10, 11, 13), Surface(20, 22, 26), ht)), r);
         dl->AddRect(a, b, A(LerpCol(RGBA(255, 255, 255, 0.06f), Accent(0.5f), ht * 0.6f)), r);
         ImVec2 ts = TextSize(font, label);
         Text(dl, font, ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), LerpCol(C_TEXT, AccentMix(0.35f), ht * 0.5f), label);
@@ -382,11 +485,16 @@ void SectionLabel(const char* t) {
     ImGui::Dummy(ImVec2(0, F_Small->FontSize + 8 * S));
 }
 
-// Smoothly expanding area for sub-options. Returns true if contents should be drawn.
+// Smoothly expanding area for sub-options. Returns true if contents should be drawn. fullH: its height until it has
+// been drawn once.
+std::unordered_map<ImGuiID, float> g_expandH;
+ImGuiID g_expandId = 0;
 bool BeginExpand(const char* id, bool open, float fullH) {
     float t = Anim(id, open ? 1.f : 0.f, 12.f);
     if (t <= 0.002f) return false;
     float e = EaseOut(t);
+    g_expandId = ImGui::GetID(id);
+    if (auto it = g_expandH.find(g_expandId); it != g_expandH.end()) fullH = it->second;
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, g_alpha * e);
     ImGui::BeginChild(id, ImVec2(0, fullH * e), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -397,6 +505,7 @@ bool BeginExpand(const char* id, bool open, float fullH) {
 }
 void EndExpand() {
     ImGui::Unindent(18 * S);
+    g_expandH[g_expandId] = std::max(8 * S, ImGui::GetCursorPosY());
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0, 4 * S));
@@ -450,11 +559,27 @@ void ApplyColors() {
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.4f);
 }
 
+// Fonts of Windows that can replace Inter; what a font lacks is taken from Inter.
+struct MenuFontDef { const char *name, *regular, *semi, *bold; };
+const MenuFontDef kMenuFonts[] = {{"Inter", "", "", ""}, {"Segoe UI", "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf"}, {"Trebuchet", "trebuc.ttf", "trebucbd.ttf", "trebucbd.ttf"},
+                                  {"Verdana", "verdana.ttf", "verdanab.ttf", "verdanab.ttf"}, {"Georgia", "georgia.ttf", "georgiab.ttf", "georgiab.ttf"},
+                                  {"Consolas", "consola.ttf", "consolab.ttf", "consolab.ttf"}, {"Comic Sans", "comic.ttf", "comicbd.ttf", "comicbd.ttf"}};
+const int kMenuFontCount = (int)(sizeof kMenuFonts / sizeof *kMenuFonts);
+int g_appliedFont = 0;
+std::string SystemFont(const char* file) {
+    wchar_t w[MAX_PATH];
+    UINT n = GetWindowsDirectoryW(w, MAX_PATH);
+    return n && n < MAX_PATH ? Utf8Path(w) + "\\Fonts\\" + file : std::string();
+}
+
 void BuildFonts(float h) {
     ImGuiIO& io = ImGui::GetIO();
     S = std::clamp(h / 1080.f, 0.8f, 2.2f) * g_cfg.menuScale;
     g_fontH = h;
     g_appliedMenuScale = g_cfg.menuScale;
+    g_appliedFont = std::clamp(g_cfg.menuFont, 0, kMenuFontCount - 1);
+    const MenuFontDef& fd = kMenuFonts[g_appliedFont];
+    g_expandH.clear();
     io.Fonts->Clear();
     ImFontConfig cfg;
     cfg.OversampleH = 2; cfg.OversampleV = 2; cfg.PixelSnapH = false;
@@ -462,17 +587,24 @@ void BuildFonts(float h) {
     std::string med = g_baseDir + "fonts\\Inter-Medium.ttf";
     std::string semi = g_baseDir + "fonts\\Inter-SemiBold.ttf";
     std::string bold = g_baseDir + "fonts\\Inter-Bold.ttf";
-    auto load = [&](const std::string& path, float px) -> ImFont* {
-        if (GetFileAttributesW(WidePath(path).c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
-        return io.Fonts->AddFontFromFileTTF(path.c_str(), px, &cfg, ranges);
+    auto load = [&](const std::string& path, float px, const char* own) -> ImFont* {
+        ImFont* f = nullptr;
+        if (*own) {
+            std::string sys = SystemFont(own);
+            if (!sys.empty() && GetFileAttributesW(WidePath(sys).c_str()) != INVALID_FILE_ATTRIBUTES) f = io.Fonts->AddFontFromFileTTF(sys.c_str(), px, &cfg, ranges);
+        }
+        if (GetFileAttributesW(WidePath(path).c_str()) == INVALID_FILE_ATTRIBUTES) return f;
+        ImFontConfig c = cfg;
+        c.MergeMode = f != nullptr;
+        return io.Fonts->AddFontFromFileTTF(path.c_str(), px, &c, ranges);
     };
-    F_Body = load(med, 15.5f * S);
+    F_Body = load(med, 15.5f * S, fd.regular);
     if (!F_Body) { LOG("fonts missing in %s", g_baseDir.c_str()); F_Body = io.Fonts->AddFontDefault(); }
-    F_Small = load(med, 13.f * S);
-    F_Semi = load(semi, 15.5f * S);
-    F_Title = load(semi, 21.f * S);
-    F_Big = load(bold, 30.f * S);
-    F_Huge = load(bold, 58.f * S);
+    F_Small = load(med, 13.f * S, fd.regular);
+    F_Semi = load(semi, 15.5f * S, fd.semi);
+    F_Title = load(semi, 21.f * S, fd.semi);
+    F_Big = load(bold, 30.f * S, fd.bold);
+    F_Huge = load(bold, 58.f * S, fd.bold);
     if (!F_Small) F_Small = F_Body;
     if (!F_Semi) F_Semi = F_Body;
     if (!F_Title) F_Title = F_Semi;
@@ -485,98 +617,6 @@ void BuildFonts(float h) {
 
 #include "ui_fx.inl"
 inline float EaseOutBack(float t) { const float c1 = 1.70158f, c3 = c1 + 1.f; float x = t - 1.f; return 1.f + c3 * x * x * x + c1 * x * x; }
-
-// ------------------------------------------------------------------ watermark
-void DrawWatermark(ImDrawList* dl, ImVec2 disp) {
-    const Config& c = g_cfg;
-    bool inGame, inMenu; float coins; int day, dayMax;
-    { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame; inMenu = g_snap.inMainMenu; coins = g_snap.coins; day = g_snap.day; dayMax = g_snap.dayMax; }
-    bool showDay = c.wmDay && inGame && !inMenu && day > 0;
-    bool any = c.wmName || c.wmFps || c.wmTime || c.wmCoins || c.wmStatus || showDay;
-    any = any || c.wmFrame || c.wmGraph;
-    g_wmAnim = Approach(g_wmAnim, c.watermark && any && !c.cleanScreen ? 1.f : 0.f, 9.f);
-    if (g_wmAnim <= 0.002f) return;
-    ImGuiIO& io = ImGui::GetIO();
-    g_fpsTimer -= g_dt;
-    if (g_fpsTimer <= 0) { g_fpsTimer = 0.25f; g_fpsShown = io.Framerate; }
-    // segments
-    struct Seg { std::string t; ImFont* f; ImU32 col; };
-    std::vector<Seg> segs;
-    if (c.wmName) segs.push_back({c.wmText.empty() ? "ZenClient" : c.wmText, F_Semi, c.wmTextAccent ? Accent() : C_TEXT});
-    char buf[64];
-    if (c.wmFps) { snprintf(buf, sizeof buf, "%d FPS", (int)std::lround(g_fpsShown)); segs.push_back({buf, F_Body, RGBA(200, 205, 214)}); }
-    if (c.wmFrame) { snprintf(buf, sizeof buf, "%.1f мс", 1000.f / std::max(1.f, g_fpsShown)); segs.push_back({buf, F_Body, RGBA(200, 205, 214)}); }
-    if (c.wmTime) { SYSTEMTIME st; GetLocalTime(&st); snprintf(buf, sizeof buf, "%02d:%02d", st.wHour, st.wMinute); segs.push_back({buf, F_Body, RGBA(200, 205, 214)}); }
-    if (c.wmCoins) { snprintf(buf, sizeof buf, "%.0f монет", coins); segs.push_back({buf, F_Body, RGBA(255, 214, 120)}); }
-    if (showDay) {
-        if (dayMax > 0) snprintf(buf, sizeof buf, "День %d / %d", day, dayMax); else snprintf(buf, sizeof buf, "День %d", day);
-        segs.push_back({buf, F_Body, day >= dayMax && dayMax > 0 ? RGBA(255, 110, 120) : RGBA(200, 205, 214)});
-    }
-    if (c.wmStatus) segs.push_back({inMenu ? "Главное меню" : "В игре", F_Body, Accent()});
-    (void)inGame;
-    float k = c.wmScale;
-    auto size = [&](const Seg& sg) { return sg.f->CalcTextSizeA(sg.f->FontSize * k, FLT_MAX, 0.f, sg.t.c_str()); };
-    float h = 34 * S * k, dot = c.wmDot ? 5 * S * k : 0.f, pad = (c.wmStyle == 2 ? 4 : 14) * S * k, gap = 9 * S * k;
-    float sepW = F_Body->CalcTextSizeA(F_Body->FontSize * k, FLT_MAX, 0.f, "|").x;
-    float wTarget = pad * 2 + (dot > 0 ? dot * 2 + gap : 0.f);
-    for (size_t i = 0; i < segs.size(); ++i) wTarget += size(segs[i]).x + (i ? gap * 2 + sepW : 0.f);
-    // frame time graph of the last two seconds
-    static float graph[60]; static int gi = 0; static float gt = 0.f, gmax = 0.f;
-    gmax = std::max(gmax, g_dt); gt += g_dt;
-    if (gt >= 1 / 30.f) { graph[gi] = gmax; gi = (gi + 1) % 60; gt = 0.f; gmax = 0.f; }
-    float graphW = c.wmGraph ? 66 * S * k : 0.f;
-    if (graphW > 0) wTarget += graphW + (segs.empty() ? 0.f : gap);
-    g_wmWidth = g_wmWidth <= 0 ? wTarget : Approach(g_wmWidth, wTarget, 12.f);
-    float e = EaseOut(g_wmAnim), m = 12 * S;
-    bool top = c.wmPos <= 2;
-    float y = top ? m - (1 - e) * (h + 16 * S) : disp.y - h - m + (1 - e) * (h + 16 * S);
-    int col = c.wmPos == 1 || c.wmPos == 3 ? 0 : (c.wmPos == 2 || c.wmPos == 5) ? 2 : 1;
-    float x = col == 0 ? m : col == 2 ? disp.x - m - g_wmWidth : (disp.x - g_wmWidth) * 0.5f;
-    x = std::clamp(x + c.wmOffX * S, 0.f, std::max(0.f, disp.x - g_wmWidth));
-    y += c.wmOffY * S;
-    if (g_wmAnim > 0.99f) y = std::clamp(y, 0.f, std::max(0.f, disp.y - h));
-    if (std::fabs(c.wmOffX) < 40 && std::fabs(c.wmOffY) < 200) g_edge[c.wmPos] = std::max(0.f, (top ? y + h : disp.y - y) * e);
-    ImVec2 a(x, y), b(x + g_wmWidth, y + h);
-    float sa = g_alpha;
-    g_alpha = e;
-    float r = c.wmStyle == 0 ? h * 0.5f : 7 * S * k;
-    if (c.wmStyle != 2) {
-        Shadow(dl, a, b, r, 10 * S, 0.55f * c.wmAlpha);
-        dl->AddRectFilled(a, b, A(Col3(c.wmBgCol, c.wmAlpha)), r);
-        if (c.wmBorder) dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.08f * c.wmAlpha / 0.93f)), r, 0, 1.f);
-        if (c.wmStyle == 1) dl->AddRectFilled(ImVec2(a.x, a.y + h * 0.22f), ImVec2(a.x + 3 * S, b.y - h * 0.22f), A(Accent()), 2 * S);
-    }
-    float tx = a.x + pad, cy = (a.y + b.y) * 0.5f;
-    if (dot > 0) {
-        ImVec2 dc(tx + dot, cy);
-        float pulse = 0.5f + 0.5f * std::sin(g_time * 3.0f);
-        dl->AddCircleFilled(dc, dot + 4 * S * k * pulse, A(RGBA(52, 211, 120, 0.18f * (1 - pulse * 0.6f))), 24);
-        dl->AddCircleFilled(dc, dot, A(RGBA(52, 211, 120)), 24);
-        tx += dot * 2 + gap;
-    }
-    dl->PushClipRect(ImVec2(a.x - 4, a.y - 4), ImVec2(b.x + 4, b.y + 4), true);
-    for (size_t i = 0; i < segs.size(); ++i) {
-        if (i) {
-            tx += gap;
-            dl->AddText(F_Body, F_Body->FontSize * k, ImVec2(tx, cy - F_Body->FontSize * k * 0.5f), A(RGBA(255, 255, 255, 0.22f)), "|");
-            tx += sepW + gap;
-        }
-        ImVec2 ts = size(segs[i]);
-        ImVec2 tp(tx, cy - ts.y * 0.5f);
-        if (c.wmStyle == 2) dl->AddText(segs[i].f, segs[i].f->FontSize * k, ImVec2(tp.x + 1, tp.y + 1), A(RGBA(0, 0, 0, 0.7f)), segs[i].t.c_str());
-        dl->AddText(segs[i].f, segs[i].f->FontSize * k, tp, A(segs[i].col), segs[i].t.c_str());
-        tx += ts.x;
-    }
-    if (graphW > 0) {
-        if (!segs.empty()) tx += gap;
-        for (int i = 0; i < 60; ++i) {
-            float ms = graph[(gi + i) % 60] * 1000.f, bh = std::clamp(ms / 40.f, 0.04f, 1.f) * h * 0.55f, bx = tx + i * graphW / 60;
-            dl->AddRectFilled(ImVec2(bx, cy + h * 0.275f - bh), ImVec2(bx + graphW / 60, cy + h * 0.275f), A(ms > 34.f ? RGBA(255, 120, 120) : Accent(0.8f)));
-        }
-    }
-    dl->PopClipRect();
-    g_alpha = sa;
-}
 
 // ------------------------------------------------------------------ hitboxes
 void DrawEsp(ImDrawList* dl, ImVec2 disp) {
@@ -700,13 +740,14 @@ void DrawToasts(ImDrawList* dl, ImVec2 disp) {
         g_alpha = ein * out;
         int v0 = dl->VtxBuffer.Size;
         ImU32 kc = ToastColor(t.kind), text = C_TEXT, mark = kc;
+        bool glass = OverGlass(dl, c.blurToast);
         Shadow(dl, a, b, r, 12 * S, 0.6f * c.toastAlpha);
         if (filled) {
-            dl->AddRectFilled(a, b, A(WithAlpha(kc, c.toastAlpha)), r);
+            Panel(dl, a, b, WithAlpha(kc, c.toastAlpha), r, glass);
             ImVec4 v = ImGui::ColorConvertU32ToFloat4(kc);
             text = mark = 0.299f * v.x + 0.587f * v.y + 0.114f * v.z > 0.6f ? RGBA(12, 14, 18) : RGBA(255, 255, 255);
         } else {
-            dl->AddRectFilled(a, b, A(RGBA(14, 16, 20, c.toastAlpha)), r);
+            Panel(dl, a, b, RGBA(14, 16, 20, c.toastAlpha), r, glass);
             dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.07f)), r);
         }
         if (c.toastIcon) {
@@ -731,10 +772,10 @@ void DrawToasts(ImDrawList* dl, ImVec2 disp) {
 // Card with a title and a value switched by < > buttons.
 bool ChoiceRow(const char* id, const char* title, int* v, const char* const* names, int n) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float w = ImGui::GetContentRegionAvail().x, h = 46 * S, pad = 14 * S, bw = 34 * S, vw = std::clamp(w - pad - TextSize(F_Body, title).x - 2 * bw - 14 * S, 60 * S, 150 * S);
+    float w = ImGui::GetContentRegionAvail().x, h = RowH(46), pad = 14 * S, bw = 34 * S, vw = std::clamp(w - pad - TextSize(F_Body, title).x - 2 * bw - 14 * S, 60 * S, 150 * S);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol()), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     Text(dl, F_Body, ImVec2(p.x + pad, p.y + (h - F_Body->FontSize) * 0.5f), C_TEXT, title);
     ImGui::PushID(id);
     bool changed = false;
@@ -750,7 +791,7 @@ bool ChoiceRow(const char* id, const char* title, int* v, const char* const* nam
     Text(dl, vf, ImVec2(x1 - vw * 0.5f - vs.x * 0.5f, p.y + (h - vs.y) * 0.5f), Accent(), val);
     if (changed) ConfigMarkDirty();
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-    ImGui::Dummy(ImVec2(w, 6 * S));
+    ImGui::Dummy(ImVec2(w, RowGap()));
     return changed;
 }
 
@@ -761,15 +802,70 @@ const TabDef kTabs[] = {
     {"Игрок", "Бессмертие, движение, обзор, загрузка и мир", IC_USER},
     {"Ресурсы", "Монеты и открытие предметов", IC_COIN},
     {"Интерфейс", "Новый вид главного меню и ESC-меню", IC_LAYOUT},
-    {"Тема", "Готовые и свои темы, цвета, окно меню", IC_PALETTE},
-    {"Клиент", "Клавиша, водяной знак, панель и радар", IC_GEAR},
+    {"Тема", "Темы, цвета, окно, элементы, блюр и порядок вкладок", IC_PALETTE},
+    {"Клиент", "Клавиша, панель и радар", IC_GEAR},
     {"Конфиги", "Сохранение, сравнение, импорт и экспорт", IC_FOLDER},
     {"Уведомления", "Вид, цвета, категории и история", IC_BELL},
     {"Кейбинды", "Действия и функции на клавишах", IC_KEYS},
     {"Режимы", "Дуэли, волны, выживание и другие режимы", IC_TARGET},
     {"Предметы", "Любой предмет сразу в руки", IC_BOX},
+    {"Главная", "Состояние игры, быстрые функции и разделы", IC_HOME},
+    {"Карта", "Рисуется сама, а клик переносит на место", IC_MAP},
+    {"Время", "Перемотка забега назад", IC_CLOCK},
+    {"Автоматика", "Правила «если… то…»: клиент реагирует сам", IC_BOLT},
+    {"Статистика", "Журнал забегов и графики опасности", IC_CHART},
+    {"Водяной знак", "Вид, состав, цвета, анимации и место", IC_BADGE},
+    {"Поиск", "Что сейчас лежит на уровне и как туда попасть", IC_FIND},
+    {"Маршрут", "План прохождения: клиент ведёт по шагам", IC_ROUTE},
+    {"Тренировка", "Моменты, быстрые предметы и старт забега", IC_FLAG},
+    {"Оверлей", "Прицел, нажатые клавиши и скорость на экране", IC_AIM},
 };
-const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs);
+const int kTabCount = (int)(sizeof kTabs / sizeof *kTabs), kTabTheme = 4, kTabHome = 11, kTabMap = world::kWorldTab, kTabTime = 13, kTabAuto = 14, kTabStats = 15, kTabWm = 16, kTabFind = kTabFindId, kTabRoute = kTabRouteId, kTabTrain = 19, kTabOver = 20;
+// The groups of the first row. A tab can be moved to another one.
+const int kGroupCount = 5;
+const struct { const char* name; Icon icon; } kGroups[kGroupCount] = {{"Главная", IC_HOME}, {"Игра", IC_TARGET}, {"Прохождение", IC_ROUTE}, {"Экран", IC_EYE}, {"Настройки", IC_GEAR}};
+const int kTabGroup[kTabCount] = {3, 1, 1, 4, 4, 4, 4, 3, 4, 1, 1, 0, 2, 2, 1, 2, 3, 2, 2, 2, 3};
+int GroupOf(int tab) {
+    static std::string was = "?";
+    static int g[kTabCount];
+    if (was != g_cfg.menuGroups) {
+        was = g_cfg.menuGroups;
+        std::copy(std::begin(kTabGroup), std::end(kTabGroup), g);
+        for (const char* p = was.c_str(); *p;) {
+            char* e; long i = strtol(p, &e, 10);
+            if (e == p || *e != ':') { ++p; continue; }
+            p = e + 1;
+            long to = strtol(p, &e, 10);
+            if (e != p && i >= 0 && i < kTabCount && to >= 0 && to < kGroupCount) g[i] = (int)to;
+            p = e;
+        }
+    }
+    return tab >= 0 && tab < kTabCount ? g[tab] : 0;
+}
+void MoveToGroup(int tab, int to) {
+    std::string s;
+    for (int i = 0; i < kTabCount; ++i) { int g = i == tab ? to : GroupOf(i); if (g != kTabGroup[i]) s += (s.empty() ? "" : ",") + std::to_string(i) + ":" + std::to_string(g); }
+    g_cfg.menuGroups = s;
+    ConfigMarkDirty();
+}
+const char* GroupName(int g) { return g_cfg.menuGroupName[g].empty() ? kGroups[g].name : g_cfg.menuGroupName[g].c_str(); }
+// The tabs that are shown, group by group, inside a group in the user's order. The one with these settings cannot be hidden.
+const std::vector<int>& TabList() {
+    static std::vector<int> v;
+    static std::string order = "?", groups = "?";
+    static int hide = -1;
+    if (order == g_cfg.menuOrder && hide == g_cfg.menuHide && groups == g_cfg.menuGroups) return v;
+    order = g_cfg.menuOrder; hide = g_cfg.menuHide; groups = g_cfg.menuGroups;
+    v.clear();
+    std::vector<int> all;
+    auto add = [&](int i) { if (i >= 0 && i < kTabCount && std::find(all.begin(), all.end(), i) == all.end()) all.push_back(i); };
+    for (const char* p = order.c_str(); *p;) { char* e; long i = strtol(p, &e, 10); if (e == p) { ++p; continue; } add((int)i); p = e; }
+    for (int i : {kTabRoute, kTabFind, kTabMap, kTabTrain}) if (order.empty()) add(i);       // the usual order of a group is not the order of the numbers
+    for (int i = 0; i < kTabCount; ++i) add(i);
+    std::stable_sort(all.begin(), all.end(), [](int a, int b) { return GroupOf(a) < GroupOf(b); });
+    for (int i : all) if (i == kTabTheme || !(hide >> i & 1)) v.push_back(i);
+    return v;
+}
 void ThemeSection();
 
 const char* kItemCats[IT_Count] = {"Ключи", "Инструменты", "Оружие", "Детали", "Остальное"};
@@ -780,6 +876,12 @@ void TabVisuals() {
     if (BeginExpand("##fbsub", g_cfg.fullBright, 40 * S + 62 * S + 8 * S)) {
         ToggleRow("fbf", "Убрать туман", nullptr, &g_cfg.fbNoFog, true);
         SliderRow("fbs", "Яркость", &g_cfg.fbStrength, 0.3f, 2.f, "x%.2f");
+        EndExpand();
+    }
+    SectionLabel("ЧУТЬЁ");
+    ToggleRow("sns", "Чувствовать врагов", "Дуга вокруг центра экрана показывает, с какой стороны враг: ближе — толще и краснее", &g_cfg.senseOn);
+    if (BeginExpand("##snssub", g_cfg.senseOn, 62 * S)) {
+        SliderRow("snd", "Дальность", &g_cfg.senseDist, 5.f, 40.f, "%.0f м");
         EndExpand();
     }
     SectionLabel("ХИТБОКСЫ");
@@ -871,9 +973,9 @@ void TabResources() {
     SectionLabel("МОНЕТЫ");
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = 150 * S;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 12 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol()), CardR(1));
     dl->AddRectFilledMultiColor(ImVec2(p.x, p.y), ImVec2(p.x + w * 0.6f, p.y + h), A(Accent(0.10f)), A(Accent(0.0f)), A(Accent(0.0f)), A(Accent(0.06f)));
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 12 * S);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR(1));
     ImVec2 cc(p.x + 34 * S, p.y + 36 * S);
     dl->AddCircleFilled(cc, 17 * S, A(RGBA(255, 196, 60)), 32);
     dl->AddCircle(cc, 11 * S, A(RGBA(200, 140, 20)), 32, 2.f * S);
@@ -919,117 +1021,6 @@ void TabResources() {
               &g_cfg.unlockAll);
 }
 
-void TabTheme() {
-    ThemeSection();
-    SectionLabel("АКЦЕНТНЫЙ ЦВЕТ");
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    struct Preset { const char* n; float c[3]; };
-    static const Preset presets[] = {
-        {"Мята", {0.27f, 0.87f, 0.55f}}, {"Океан", {0.23f, 0.62f, 1.f}}, {"Фиалка", {0.61f, 0.42f, 1.f}},
-        {"Роза", {1.f, 0.36f, 0.54f}}, {"Закат", {1.f, 0.54f, 0.24f}}, {"Золото", {1.f, 0.78f, 0.24f}},
-        {"Лёд", {0.36f, 0.88f, 0.90f}}, {"Графит", {0.86f, 0.87f, 0.90f}}};
-    float w = ImGui::GetContentRegionAvail().x;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = 92 * S;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 12 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 12 * S);
-    float step = (w - 28 * S) / 9.f, r = std::min(15 * S, step * 0.42f);
-    for (int i = 0; i < 9; ++i) {
-        ImVec2 c(p.x + 14 * S + step * (i + 0.5f), p.y + 34 * S);
-        ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
-        char id[16]; snprintf(id, sizeof id, "sw%d", i);
-        bool clicked = ImGui::InvisibleButton(id, ImVec2(r * 2, r * 2));
-        bool hov = ImGui::IsItemHovered();
-        float ht = Anim(ImHashStr(id), hov ? 1.f : 0.f, 16.f);
-        if (i < 8) {
-            const Preset& pr = presets[i];
-            bool sel = std::fabs(pr.c[0] - g_cfg.accent[0]) < 0.01f && std::fabs(pr.c[1] - g_cfg.accent[1]) < 0.01f && std::fabs(pr.c[2] - g_cfg.accent[2]) < 0.01f;
-            float st = Anim(ImHashStr(id) + 1, sel ? 1.f : 0.f, 14.f);
-            ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(pr.c[0], pr.c[1], pr.c[2], 1));
-            dl->AddCircleFilled(c, r * (0.86f + 0.08f * ht), A(col), 32);
-            if (st > 0.01f) dl->AddCircle(c, r + 4 * S, A(WithAlpha(col, st)), 32, 2 * S);
-            if (st > 0.5f) DrawIcon(dl, IC_CHECK, c, 8 * S, A(pr.c[0] * 0.3f + pr.c[1] * 0.59f + pr.c[2] * 0.11f > 0.6f ? RGBA(10, 12, 16) : RGBA(255, 255, 255)));
-            ImVec2 ns = TextSize(F_Small, pr.n);
-            if (ns.x < step - 2 * S || sel) Text(dl, F_Small, ImVec2(std::max(p.x + 8 * S, c.x - ns.x * 0.5f), c.y + r + 8 * S), sel ? C_TEXT : C_DIM, pr.n);
-            if (clicked) { memcpy(g_cfg.accent, pr.c, sizeof pr.c); ConfigMarkDirty(); }
-        } else {
-            // custom colour: rainbow ring
-            for (int k = 0; k < 24; ++k) {
-                float a0 = k * IM_PI * 2 / 24, a1 = (k + 1) * IM_PI * 2 / 24;
-                ImVec4 hc; ImGui::ColorConvertHSVtoRGB(k / 24.f, 0.7f, 1.f, hc.x, hc.y, hc.z); hc.w = 1;
-                dl->PathArcTo(c, r * (0.72f + 0.08f * ht), a0, a1, 3);
-                dl->PathStroke(A(ImGui::ColorConvertFloat4ToU32(hc)), 0, 5 * S);
-            }
-            dl->AddCircleFilled(c, r * 0.42f, A(Accent()), 24);
-            ImVec2 ns = TextSize(F_Small, "Свой");
-            Text(dl, F_Small, ImVec2(c.x - ns.x * 0.5f, c.y + r + 8 * S), C_DIM, "Свой");
-            if (clicked) ImGui::OpenPopup("##accentpick");
-        }
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * S, 14 * S));
-    if (ImGui::BeginPopup("##accentpick")) {
-        ImGui::PushFont(F_Semi);
-        ImGui::TextUnformatted("Свой акцентный цвет");
-        ImGui::PopFont();
-        ImGui::SetNextItemWidth(230 * S);
-        if (ImGui::ColorPicker3("##pick", g_cfg.accent, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_NoAlpha))
-            ConfigMarkDirty();
-        ImGui::EndPopup();
-    }
-    ImGui::PopStyleVar();
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 10 * S));
-    SectionLabel("СТИЛЬ МЕНЮ");
-    SegRow("mstyle", "Вид", &g_cfg.menuStyle, {"Окно", "Лист", "Вкладки сверху", "Панель сбоку"});
-    if (g_cfg.menuStyle == 1) SliderRow("mcol", "Ширина колонок", &g_cfg.menuColW, 280.f, 560.f, "%.0f px");
-    SegRow("mdeco", "Украшение", &g_cfg.menuDecor, {"Нет", "Новый год", "Хэллоуин", "Сакура", "Матрица", "Космос"});
-    if (g_cfg.menuDecor) {
-        float k = g_cfg.menuDecorK * 100.f;
-        if (SliderRow("mdecok", "Сколько украшений", &k, 20.f, 200.f, "%.0f%%")) g_cfg.menuDecorK = k / 100.f;
-    }
-    SectionLabel("ОКНО И АНИМАЦИИ");
-    float op = g_cfg.opacity * 100.f;
-    if (SliderRow("op", "Непрозрачность меню", &op, 60.f, 100.f, "%.0f%%")) g_cfg.opacity = op / 100.f;
-    ToggleRow("anim", "Анимации", "Плавные переходы, появления и переключатели", &g_cfg.animations);
-    if (BeginExpand("##animsub", g_cfg.animations, 62 * S)) {
-        SliderRow("as", "Скорость анимаций", &g_cfg.animSpeed, 0.4f, 2.5f, "x%.1f");
-        EndExpand();
-    }
-    Config& c = g_cfg;
-    SectionLabel("ОКНО МЕНЮ");
-    {
-        float pct = c.menuScale * 100.f;
-        if (SliderRow("msc", "Масштаб интерфейса ZenClient", &pct, 70.f, 150.f, "%.0f%%")) c.menuScale = std::round(pct / 5.f) * 0.05f;
-    }
-    SliderRow("mw", "Ширина окна", &c.menuW, 640.f, 1300.f, "%.0f px");
-    SliderRow("mh", "Высота окна", &c.menuH, 440.f, 950.f, "%.0f px");
-    SliderRow("ms", "Ширина боковой панели", &c.menuSide, 150.f, 300.f, "%.0f px");
-    SliderRow("mr", "Скругление углов", &c.menuRadius, 0.f, 32.f, "%.0f px");
-    ColorRow("mbg", "Цвет фона меню", c.menuBg);
-    PctRow("mdim", "Затемнение игры под меню", &c.menuDim, 0.f, 0.9f);
-    SegRow("man", "Анимация открытия", &c.menuAnim, {"Подъём", "Сдвиг", "Плавно", "Без анимации"});
-    ToggleRow("mst", "Статус игры в боковой панели", nullptr, &c.menuStatus, true);
-    ToggleRow("mds", "Описания под переключателями", nullptr, &c.menuDesc, true);
-    ToggleRow("mic", "Значки вкладок", nullptr, &c.menuIcons, true);
-    ToggleRow("mgl", "Светящаяся линия сверху", nullptr, &c.menuGlow, true);
-    ImGui::Dummy(ImVec2(0, 4 * S));
-    if (Button("mcenter", "Вернуть окно в центр", ImVec2(210 * S, 36 * S), false, F_Body)) g_menuPos = ImVec2(-1, -1);
-    ImGui::SameLine(0, 8 * S);
-    if (Button("resettheme", "Сбросить тему", ImVec2(170 * S, 36 * S), false, F_Body)) {
-        ThemePushUndo();
-        Config d;
-        g_cfg.menuDesc = d.menuDesc; g_cfg.menuIcons = d.menuIcons; g_cfg.menuGlow = d.menuGlow;
-        memcpy(g_cfg.accent, d.accent, sizeof d.accent);
-        g_cfg.opacity = d.opacity; g_cfg.animations = d.animations; g_cfg.animSpeed = d.animSpeed;
-        g_cfg.menuScale = d.menuScale; g_cfg.menuW = d.menuW; g_cfg.menuH = d.menuH; g_cfg.menuSide = d.menuSide;
-        g_cfg.menuStyle = d.menuStyle; g_cfg.menuColW = d.menuColW; g_cfg.menuFold = d.menuFold; g_cfg.menuDecor = d.menuDecor; g_cfg.menuDecorK = d.menuDecorK;
-        g_cfg.menuRadius = d.menuRadius; g_cfg.menuDim = d.menuDim; g_cfg.menuAnim = d.menuAnim; g_cfg.menuStatus = d.menuStatus;
-        memcpy(g_cfg.menuBg, d.menuBg, sizeof d.menuBg);
-        g_menuPos = ImVec2(-1, -1);
-        ConfigMarkDirty();
-        Toast("Тема сброшена", TK_Info, TC_Themes);
-    }
-}
-
 void InfoRow(const char* k, const char* v) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x;
@@ -1049,28 +1040,8 @@ void TabClient() {
         ChoiceRow("key", "Клавиша меню", &c.menuKey, names, kMenuKeyCount);
     }
     SectionLabel("ВОДЯНОЙ ЗНАК");
-    ToggleRow("wm", "Водяной знак", "Капсула с названием и информацией поверх игры", &c.watermark);
-    if (c.watermark) {
-        SegRow("wpos", "Положение", &c.wmPos, {"Верх", "Верх-лево", "Верх-право", "Низ-лево", "Низ", "Низ-право"});
-        SegRow("wsty", "Стиль", &c.wmStyle, {"Капсула", "Плашка", "Только текст"});
-        ToggleRow("wnm", "Название", nullptr, &c.wmName, true);
-        if (c.wmName) TextRow("wtx", "Текст названия", &c.wmText, "ZenClient");
-        ToggleRow("wfp", "FPS", nullptr, &c.wmFps, true);
-        ToggleRow("wfm", "Время кадра", nullptr, &c.wmFrame, true);
-        ToggleRow("wgr", "График плавности", nullptr, &c.wmGraph, true);
-        ToggleRow("wti", "Время", nullptr, &c.wmTime, true);
-        ToggleRow("wco", "Монеты", nullptr, &c.wmCoins, true);
-        ToggleRow("wdy", "Счётчик дней (в игре)", nullptr, &c.wmDay, true);
-        ToggleRow("wst", "Где вы (меню / игра)", nullptr, &c.wmStatus, true);
-        ToggleRow("wdt", "Зелёный индикатор", nullptr, &c.wmDot, true);
-        ToggleRow("wbo", "Тонкая рамка", nullptr, &c.wmBorder, true);
-        ToggleRow("wta", "Название цветом акцента", nullptr, &c.wmTextAccent, true);
-        ColorRow("wbg", "Цвет фона", c.wmBgCol);
-        SliderRow("wox", "Сдвиг по горизонтали", &c.wmOffX, -900.f, 900.f, "%.0f px");
-        SliderRow("woy", "Сдвиг по вертикали", &c.wmOffY, -500.f, 500.f, "%.0f px");
-        SliderRow("wsc", "Размер", &c.wmScale, 0.6f, 2.f, "x%.2f");
-        PctRow("wal", "Непрозрачность фона", &c.wmAlpha, 0.2f, 1.f);
-    }
+    ToggleRow("wm", "Водяной знак", "Название и информация поверх игры", &c.watermark);
+    if (Button("wmgo", "Настроить водяной знак", ImVec2(230 * S, 36 * S), false, F_Body)) { c.menuHide &= ~(1 << kTabWm); c.tab = kTabWm; ConfigMarkDirty(); }
     SectionLabel("ИНФОРМАЦИОННАЯ ПАНЕЛЬ");
     ToggleRow("hud", "Панель в углу экрана", "День, ближайший враг, предметы и включённые функции. Видна в игре и при открытом меню", &c.hudOn);
     if (c.hudOn) {
@@ -1101,8 +1072,8 @@ void TabClient() {
     float w = ImGui::GetContentRegionAvail().x;
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = 4 * 34 * S + 12 * S;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 12 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 12 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol()), CardR(1));
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR(1));
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 8 * S));
     InfoRow("Открыть / закрыть меню", MenuKeyName());
     InfoRow("Версия", "ZenClient " ZEN_VERSION);
@@ -1118,6 +1089,11 @@ void TabClient() {
 #include "ui_pvp.inl"
 #include "items.hpp"
 #include "ui_items.inl"
+#include "ui_theme.inl"
+#include "ui_world.inl"
+#include "ui_wm.inl"
+#include "ui_guide.inl"
+#include "ui_home.inl"
 
 void DrawTab(int i) {
     switch (i) {
@@ -1132,45 +1108,105 @@ void DrawTab(int i) {
     case kTabKeys: TabKeys(); break;
     case kTabPvp: TabModes(); break;
     case kTabItems: TabItems(); break;
+    case kTabHome: TabHome(); break;
+    case kTabMap: TabMap(); break;
+    case kTabTime: TabTime(); break;
+    case kTabAuto: TabAuto(); break;
+    case kTabStats: TabStats(); break;
+    case kTabWm: TabWatermark(); break;
+    case kTabFind: TabFind(); break;
+    case kTabRoute: TabRoute(); break;
+    case kTabTrain: TabTrain(); break;
+    case kTabOver: TabOverlay(); break;
     }
 }
 
 #include "ui_decor.inl"
 
 // ------------------------------------------------------------------ main menu window
-// Tabs in a row at the top (menu style 2). Only the open one shows its name.
-void DrawTopTabs(ImDrawList* dl, ImVec2 a, ImVec2 b) {
-    float h = 38 * S, gap = 4 * S, x0 = a.x + 20 * S, room = b.x - a.x - 40 * S;
-    float nameW = TextSize(F_Semi, kTabs[g_cfg.tab].name).x + 12 * S;
-    float cell = std::clamp((room - nameW - gap * (kTabCount - 1)) / kTabCount, 26 * S, 58 * S);
-    float x = x0;
-    for (int i = 0; i < kTabCount; ++i) {
-        char id[16]; snprintf(id, sizeof id, "##tab%d", i);
-        float sel = Anim(ImHashStr(id) + 7, g_cfg.tab == i ? 1.f : 0.f, 14.f);
-        float w = cell + (TextSize(F_Semi, kTabs[i].name).x + 12 * S) * sel;
-        ImVec2 p(x, a.y + 68 * S), q(x + w, p.y + h);
-        ImGui::SetCursorScreenPos(p);
-        if (ImGui::InvisibleButton(id, ImVec2(w, h))) { g_cfg.tab = i; ConfigMarkDirty(); }
-        bool hov = ImGui::IsItemHovered();
-        float hv = Anim(ImHashStr(id), hov ? 1.f : 0.f, 16.f);
-        dl->AddRectFilled(p, q, A(LerpCol(RGBA(255, 255, 255, 0.03f + 0.04f * hv), Accent(0.15f), sel)), 10 * S);
-        if (sel > 0.01f) dl->AddRectFilled(ImVec2(p.x + 10 * S, q.y - 2 * S), ImVec2(q.x - 10 * S, q.y), A(Accent(sel)), 1 * S);
-        DrawIcon(dl, kTabs[i].icon, ImVec2(p.x + cell * 0.5f, p.y + h * 0.5f), 8 * S, A(LerpCol(LerpCol(C_DIM, C_TEXT, hv * 0.6f), Accent(), sel)));
-        if (sel > 0.05f) {
-            dl->PushClipRect(p, q, true);
-            Text(dl, F_Semi, ImVec2(p.x + cell - 4 * S, p.y + (h - F_Semi->FontSize) * 0.5f), WithAlpha(C_TEXT, sel), kTabs[i].name);
-            dl->PopClipRect();
-        }
-        if (hov && g_cfg.tab != i) {
-            ImVec2 ts = TextSize(F_Small, kTabs[i].name), t0((p.x + q.x - ts.x) * 0.5f - 8 * S, q.y + 5 * S);
-            ImDrawList* fg = ImGui::GetForegroundDrawList();
-            fg->AddRectFilled(t0, ImVec2(t0.x + ts.x + 16 * S, t0.y + ts.y + 8 * S), A(RGBA(8, 9, 12, 0.95f)), 6 * S);
-            Text(fg, F_Small, ImVec2(t0.x + 8 * S, t0.y + 4 * S), C_TEXT, kTabs[i].name);
-        }
-        x += w + gap;
+// ---- tabs at the top (menu style 2): the groups in the first row, the tabs of the open group in the second, every one with its name
+int g_groupLast[kGroupCount] = {-1, -1, -1, -1, -1};      // the tab last used in each group
+
+bool TopTab(ImDrawList* dl, const char* id, ImVec2 p, ImVec2 q, const char* name, Icon icon, bool open, int look) {
+    ImGui::SetCursorScreenPos(p);
+    bool click = ImGui::InvisibleButton(id, ImVec2(q.x - p.x, q.y - p.y));
+    float hv = Anim(ImHashStr(id), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f), sel = Anim(ImHashStr(id) + 7, open ? 1.f : 0.f, 14.f);
+    const float w = q.x - p.x, h = q.y - p.y, r = std::min(CardR(-1), h * 0.5f);
+    ImU32 back = RGBA(255, 255, 255, 0.035f + 0.045f * hv), ink = LerpCol(LerpCol(C_DIM, C_TEXT, 0.35f + 0.65f * hv), C_TEXT, sel), mark = LerpCol(ink, Accent(), sel);
+    if (look == 1) {                                        // lines
+        if (hv > 0.01f) dl->AddRectFilled(p, q, A(RGBA(255, 255, 255, 0.04f * hv)), r);
+        dl->AddRectFilled(ImVec2(p.x + 4 * S, q.y - 2 * S), ImVec2(q.x - 4 * S, q.y), A(LerpCol(RGBA(255, 255, 255, 0.08f), Accent(), sel)), S);
+    } else if (look == 2) {                                 // filled
+        dl->AddRectFilled(p, q, A(LerpCol(back, AccentMix(0.05f * hv), sel)), r);
+        ink = LerpCol(ink, OnAccent(), sel); mark = ink;
+    } else {                                                // plates
+        dl->AddRectFilled(p, q, A(LerpCol(back, Accent(0.16f), sel)), r);
+        dl->AddRect(p, q, A(LerpCol(RGBA(255, 255, 255, 0.05f), Accent(0.55f), sel)), r);
     }
+    ImFont* f = F_Semi;
+    float tw = TextSize(f, name).x, ic = g_cfg.menuIcons ? 24 * S : 0.f;
+    if (tw + ic > w - 12 * S) { f = F_Small; tw = TextSize(f, name).x; }
+    if (tw + ic > w - 12 * S) ic = 0.f;                     // the name matters more than the picture
+    float x = p.x + (w - std::min(tw + ic, w - 8 * S)) * 0.5f;
+    if (ic > 0) DrawIcon(dl, icon, ImVec2(x + 8 * S, p.y + h * 0.5f), 7.5f * S, A(mark));
+    TextFit(dl, f, ImVec2(x + ic, p.y + (h - f->FontSize) * 0.5f), ink, name, w - 8 * S);
+    return click;
 }
 
+// Returns the height of the rows.
+float DrawTopTabs(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    const std::vector<int>& tabs = TabList();
+    const float h = g_cfg.menuTabH * S, gap = 6 * S, x0 = a.x + 20 * S, room = b.x - a.x - 40 * S, y0 = a.y + 66 * S;
+    const int look = g_cfg.menuTabLook;
+    int go = -1;
+    float used;
+    if (g_cfg.menuRows == 1) {                              // everything at once
+        const int n = (int)tabs.size(), cols = std::clamp((int)((room + gap) / (118 * S + gap)), 1, std::max(1, n)), rows = (n + cols - 1) / cols;
+        const float w = (room - gap * (cols - 1)) / cols, hh = std::min(h, 34 * S);
+        for (int k = 0; k < n; ++k) {
+            char id[16]; snprintf(id, sizeof id, "##tab%d", tabs[k]);
+            ImVec2 p(x0 + (k % cols) * (w + gap), y0 + (k / cols) * (hh + gap));
+            if (TopTab(dl, id, p, ImVec2(p.x + w, p.y + hh), kTabs[tabs[k]].name, kTabs[tabs[k]].icon, g_cfg.tab == tabs[k], look)) go = tabs[k];
+        }
+        used = rows * (hh + gap);
+    } else {
+        const int cur = GroupOf(g_cfg.tab);
+        g_groupLast[cur] = g_cfg.tab;
+        std::vector<int> groups, mine;
+        for (int i : tabs) { int g = GroupOf(i); if (groups.empty() || groups.back() != g) groups.push_back(g); if (g == cur) mine.push_back(i); }
+        const int n = (int)groups.size();
+        // the widths follow the names, the row is always full
+        std::vector<float> w; float sum = 0;
+        for (int g : groups) { w.push_back(TextSize(F_Semi, GroupName(g)).x + (g_cfg.menuIcons ? 46 : 28) * S); sum += w.back(); }
+        const float extra = (room - gap * (n - 1) - sum) / n, squeeze = (room - gap * (n - 1)) / std::max(1.f, sum);
+        float x = x0;
+        for (int k = 0; k < n; ++k) {
+            const int g = groups[k];
+            const float cw = extra >= 0 ? w[k] + extra : w[k] * squeeze;
+            char id[16]; snprintf(id, sizeof id, "##grp%d", g);
+            if (TopTab(dl, id, ImVec2(x, y0), ImVec2(x + cw, y0 + h), GroupName(g), kGroups[g].icon, g == cur, look) && g != cur) {
+                go = g_groupLast[g];
+                if (std::find(tabs.begin(), tabs.end(), go) == tabs.end() || GroupOf(go) != g) go = *std::find_if(tabs.begin(), tabs.end(), [&](int i) { return GroupOf(i) == g; });
+            }
+            x += cw + gap;
+        }
+        used = h + gap;
+        static float second = 0.f;                          // a group of one tab needs no second row
+        second = Approach(second, mine.size() > 1 ? 1.f : 0.f, 16.f);
+        if (mine.size() > 1) {
+            const int m = (int)mine.size(), cols = std::clamp((int)((room + gap) / (92 * S + gap)), 1, m), rows = (m + cols - 1) / cols;
+            const float hh = std::max(28 * S, h - 4 * S), cw = (room - gap * (cols - 1)) / cols, y1 = y0 + h + gap;
+            for (int k = 0; k < m; ++k) {
+                char id[16]; snprintf(id, sizeof id, "##tab%d", mine[k]);
+                ImVec2 p(x0 + (k % cols) * (cw + gap), y1 + (k / cols) * (hh + gap));
+                if (TopTab(dl, id, p, ImVec2(p.x + cw, p.y + hh), kTabs[mine[k]].name, kTabs[mine[k]].icon, g_cfg.tab == mine[k], look == 2 ? 0 : look)) go = mine[k];
+            }
+            used += rows * (hh + gap) * second;
+        }
+    }
+    if (go >= 0 && go != g_cfg.tab) { g_cfg.tab = go; ConfigMarkDirty(); }
+    return used;
+}
 void DrawMenu(ImVec2 disp) {
     float target = g_open ? 1.f : 0.f;
     g_openAnim = g_cfg.menuAnim == 3 ? target : Approach(g_openAnim, target, 13.f);
@@ -1180,7 +1216,11 @@ void DrawMenu(ImVec2 disp) {
     ImVec2 size(std::min(g_cfg.menuW * S, disp.x - 16 * S), std::min(g_cfg.menuH * S, disp.y - 16 * S));
     ImU32 bgCol = ImGui::ColorConvertFloat4ToU32(ImVec4(g_cfg.menuBg[0], g_cfg.menuBg[1], g_cfg.menuBg[2], 1));
     ImU32 sideCol = LerpCol(bgCol, IM_COL32(255, 255, 255, 255), 0.025f);
-    if (g_cfg.tab < 0 || g_cfg.tab >= kTabCount) g_cfg.tab = 0;
+    MenuText texts;
+    const std::vector<int> tabs = TabList();
+    const int tabN = (int)tabs.size();
+    int tabAt = (int)(std::find(tabs.begin(), tabs.end(), g_cfg.tab) - tabs.begin());
+    if (tabAt >= tabN) { tabAt = 0; g_cfg.tab = tabs[0]; }        // hidden or unknown
     const int style = g_cfg.menuStyle;
     if (style == 3) size.y = disp.y;                 // panel along the left edge
     if (g_menuPos.x < 0) g_menuPos = ImVec2((disp.x - size.x) * 0.5f, (disp.y - size.y) * 0.5f);
@@ -1189,9 +1229,11 @@ void DrawMenu(ImVec2 disp) {
 
     // background dim
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
-    if (!(g_cfg.customUi && g_customAnim > 0.5f) && g_cfg.menuDim > 0.001f) bg->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(255 * g_cfg.menuDim * e)));
+    const bool alone = !(g_cfg.customUi && g_customAnim > 0.5f);
+    if (alone && Glass(g_cfg.blurBack)) { BlurCapture(bg); BlurRect(bg, ImVec2(0, 0), disp, 0.f, e); }
+    if (alone && g_cfg.menuDim > 0.001f) bg->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(255 * g_cfg.menuDim * e)));
     if (g_cfg.menuDecor) DecorScreen(bg, disp);
-    if (style == 1) { DrawMenuList(disp, e, bgCol); return; }
+    struct GlassMark { GlassMark() { g_menuGlass = Glass(g_cfg.blurMenu); } ~GlassMark() { g_menuGlass = false; } } glassMark;
 
     ImVec2 pos = g_menuPos;
     if (style == 3) pos = ImVec2(-(1 - e) * size.x * 0.4f, 0.f);
@@ -1208,23 +1250,31 @@ void DrawMenu(ImVec2 disp) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = pos, b(pos.x + size.x, pos.y + size.y);
     float R = style == 3 ? 0.f : g_cfg.menuRadius * S;
-    Shadow(dl, a, b, R, 26 * S, 0.8f);
-    dl->AddRectFilled(a, b, A(WithAlpha(bgCol, g_cfg.opacity)), R);
-    const bool top = style == 2;
+    if (g_menuGlass) BlurCapture(dl);
+    if (g_cfg.menuShadow > 0.01f) {
+        dl->PushClipRectFullScreen();             // the shadow lies outside the window
+        Shadow(dl, a, b, R, 26 * S * std::max(0.6f, g_cfg.menuShadow), 0.8f * g_cfg.menuShadow);
+        dl->PopClipRect();
+    }
+    const float density = g_menuGlass ? g_cfg.blurTint : g_cfg.opacity;
+    MenuBack(dl, a, b, bgCol, R, g_menuGlass);
+    const bool top = style == 2, right = g_cfg.menuSideRight && !top;
     float side = top ? 0.f : g_cfg.menuSide * S;
+    const float sx = right ? b.x - side : a.x;                    // where the tabs begin
     if (!top) {
-        dl->AddRectFilled(a, ImVec2(a.x + side, b.y), A(WithAlpha(sideCol, g_cfg.opacity)), R, ImDrawFlags_RoundCornersLeft);
-        dl->AddLine(ImVec2(a.x + side, a.y + 14 * S), ImVec2(a.x + side, b.y - 14 * S), A(RGBA(255, 255, 255, 0.05f)));
+        if (g_cfg.menuFill == 0) dl->AddRectFilled(ImVec2(sx, a.y), ImVec2(sx + side, b.y), A(WithAlpha(sideCol, g_menuGlass ? density * 0.45f : density)), R, right ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersLeft);
+        float lx = right ? sx : sx + side;
+        dl->AddLine(ImVec2(lx, a.y + 14 * S), ImVec2(lx, b.y - 14 * S), A(RGBA(255, 255, 255, 0.05f)));
     }
     DecorInside(dl, a, b);
-    dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.07f)), R);
+    if (g_cfg.menuOutline != 2) dl->AddRect(a, b, A(g_cfg.menuOutline == 1 ? Accent(0.75f) : RGBA(255, 255, 255, 0.07f)), R, 0, g_cfg.menuOutline == 1 ? 1.6f * S : 1.f);
     // accent glow at the top-left
-    if (g_cfg.menuGlow) dl->AddRectFilledMultiColor(ImVec2(a.x + R, a.y), ImVec2(top ? b.x - R : a.x + side, a.y + 2 * S), A(Accent(0.0f)), A(Accent(0.8f)), A(Accent(0.8f)), A(Accent(0.0f)));
+    if (g_cfg.menuGlow) dl->AddRectFilledMultiColor(ImVec2(right ? sx : a.x + R, a.y), ImVec2(top || right ? b.x - R : a.x + side, a.y + 2 * S), A(Accent(0.0f)), A(Accent(0.8f)), A(Accent(0.8f)), A(Accent(0.0f)));
 
     // ---- logo (doubles as drag handle)
     const float hang = style == 3 && g_cfg.menuDecor == 1 ? 14 * S : 0.f;      // room for the garland
-    ImVec2 lp(a.x + 22 * S, a.y + (top ? 20 : 24) * S + hang);
-    ImGui::SetCursorScreenPos(ImVec2(a.x, a.y));
+    ImVec2 lp(sx + 22 * S, a.y + (top ? 20 : 24) * S + hang);
+    ImGui::SetCursorScreenPos(ImVec2(sx, a.y));
     ImGui::InvisibleButton("##drag", ImVec2(top ? size.x : side, (top ? 62 : 74) * S));
     if (ImGui::IsItemActivated() && style != 3) { g_dragging = true; g_dragOff = ImVec2(ImGui::GetIO().MousePos.x - g_menuPos.x, ImGui::GetIO().MousePos.y - g_menuPos.y); }
     if (g_dragging) {
@@ -1240,34 +1290,50 @@ void DrawMenu(ImVec2 disp) {
     Text(dl, F_Small, ImVec2(lp.x + 42 * S, lp.y + 21 * S), C_DIM, "Granny Legacy · v" ZEN_VERSION);
 
     // ---- tabs
-    if (g_lastTab != g_cfg.tab) { if (g_lastTab >= 0) g_contentAnim = 0.f; else g_tabAnim = (float)g_cfg.tab; g_lastTab = g_cfg.tab; }
-    if (top) DrawTopTabs(dl, a, b);
-    // the rows shrink when the window is too low for all tabs
-    float ty0 = a.y + 96 * S, tabGap = 4 * S;
-    float room = b.y - ty0 - (g_cfg.menuStatus ? 52 : 16) * S;
-    float th = std::clamp(room / kTabCount - tabGap, 22 * S, 44 * S);
-    if (th < 30 * S) tabGap = std::max(0.f, room / kTabCount - th);
-    g_tabAnim = Approach(g_tabAnim, (float)g_cfg.tab, 16.f);
-    float iy = ty0 + g_tabAnim * (th + tabGap);
-    if (!top) dl->AddRectFilled(ImVec2(a.x + 12 * S, iy), ImVec2(a.x + side - 12 * S, iy + th), A(Accent(0.13f)), 10 * S);
-    if (!top) dl->AddRectFilled(ImVec2(a.x + 12 * S, iy + th * 0.27f), ImVec2(a.x + 15 * S, iy + th * 0.73f), A(Accent()), 2 * S);
-    for (int i = 0; i < kTabCount && !top; ++i) {
-        float y = ty0 + i * (th + tabGap);
-        ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * S, y));
-        char id[16]; snprintf(id, sizeof id, "##tab%d", i);
-        if (ImGui::InvisibleButton(id, ImVec2(side - 24 * S, th))) { g_cfg.tab = i; ConfigMarkDirty(); }
-        float hv = Anim(ImHashStr(id), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f);
-        float sel = Anim(ImHashStr(id) + 7, g_cfg.tab == i ? 1.f : 0.f, 14.f);
-        if (hv > 0.01f && g_cfg.tab != i) dl->AddRectFilled(ImVec2(a.x + 12 * S, y), ImVec2(a.x + side - 12 * S, y + th), A(RGBA(255, 255, 255, 0.035f * hv)), 10 * S);
-        ImU32 ic = LerpCol(LerpCol(C_DIM, C_TEXT, hv * 0.6f), Accent(), sel);
-        if (g_cfg.menuIcons) DrawIcon(dl, kTabs[i].icon, ImVec2(a.x + 38 * S + hv * 2 * S, y + th * 0.5f), 8 * S, A(ic));
-        Text(dl, F_Semi, ImVec2(a.x + (g_cfg.menuIcons ? 58 : 30) * S + hv * 2 * S, y + (th - F_Semi->FontSize) * 0.5f), LerpCol(LerpCol(C_DIM, C_TEXT, hv), C_TEXT, sel), kTabs[i].name);
+    if (g_lastTab != g_cfg.tab) { if (g_lastTab >= 0) g_contentAnim = 0.f; g_lastTab = g_cfg.tab; }
+    const float topH = top ? DrawTopTabs(dl, a, b) : 0.f;
+    if (!top) {
+        // the rows shrink when the window is too low for all tabs, the names of the groups leave first
+        int groups = 0;
+        auto head = [&](int k) { return (k == 0 || GroupOf(tabs[k]) != GroupOf(tabs[k - 1])) && k + 1 < tabN && GroupOf(tabs[k + 1]) == GroupOf(tabs[k]); };     // one tab needs no heading
+        for (int k = 0; k < tabN; ++k) groups += head(k);
+        const float ty0 = a.y + 90 * S + hang, room = b.y - ty0 - (g_cfg.menuStatus ? 52 : 16) * S;
+        float cap = g_cfg.menuGroupCaps && groups > 1 && (room - groups * 24 * S) / tabN >= 27 * S ? 24 * S : 0.f;
+        float tabGap = 3 * S, th = std::clamp((room - groups * cap) / tabN - tabGap, 12 * S, 42 * S);
+        if (th < 26 * S) tabGap = std::max(0.f, room / tabN - th);
+        std::vector<float> ys; float y = ty0;
+        for (int k = 0; k < tabN; ++k) {
+            if (cap > 0 && head(k)) {
+                TextFit(dl, F_Small, ImVec2(sx + 24 * S, y + (cap - F_Small->FontSize) * 0.6f), C_FAINT, GroupName(GroupOf(tabs[k])), side - 40 * S);
+                y += cap;
+            }
+            ys.push_back(y); y += th + tabGap;
+        }
+        static float at = -1.f;
+        at = at < 0 ? ys[tabAt] - a.y : Approach(at, ys[tabAt] - a.y, 16.f);
+        const float iy = a.y + at;
+        dl->AddRectFilled(ImVec2(sx + 12 * S, iy), ImVec2(sx + side - 12 * S, iy + th), A(Accent(0.13f)), CardR(-1));
+        dl->AddRectFilled(ImVec2(sx + 12 * S, iy + th * 0.27f), ImVec2(sx + 15 * S, iy + th * 0.73f), A(Accent()), 2 * S);
+        ImFont* tf = th < F_Semi->FontSize ? F_Small : F_Semi;
+        for (int k = 0; k < tabN; ++k) {
+            const int i = tabs[k];
+            y = ys[k];
+            ImGui::SetCursorScreenPos(ImVec2(sx + 12 * S, y));
+            char id[16]; snprintf(id, sizeof id, "##tab%d", i);
+            if (ImGui::InvisibleButton(id, ImVec2(side - 24 * S, th))) { g_cfg.tab = i; ConfigMarkDirty(); }
+            float hv = Anim(ImHashStr(id), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f);
+            float sel = Anim(ImHashStr(id) + 7, g_cfg.tab == i ? 1.f : 0.f, 14.f);
+            if (hv > 0.01f && g_cfg.tab != i) dl->AddRectFilled(ImVec2(sx + 12 * S, y), ImVec2(sx + side - 12 * S, y + th), A(RGBA(255, 255, 255, 0.035f * hv)), CardR(-1));
+            ImU32 ic = LerpCol(LerpCol(C_DIM, C_TEXT, hv * 0.6f), Accent(), sel);
+            if (g_cfg.menuIcons) DrawIcon(dl, kTabs[i].icon, ImVec2(sx + 38 * S + hv * 2 * S, y + th * 0.5f), std::min(8 * S, th * 0.4f), A(ic));
+            Text(dl, tf, ImVec2(sx + (g_cfg.menuIcons ? 58 : 30) * S + hv * 2 * S, y + (th - tf->FontSize) * 0.5f), LerpCol(LerpCol(C_DIM, C_TEXT, hv), C_TEXT, sel), kTabs[i].name);
+        }
     }
     // ---- status at the bottom of the sidebar
     bool inGame, inMenu;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame; inMenu = g_snap.inMainMenu; }
     const char* st = inGame ? "В игре" : inMenu ? "Главное меню" : "Загрузка";
-    ImVec2 sp(a.x + 22 * S, b.y - 40 * S);
+    ImVec2 sp(sx + 22 * S, b.y - 40 * S);
     if (top) sp = ImVec2(b.x - 40 * S - TextSize(F_Small, st).x, a.y + 28 * S);
     if (g_cfg.menuStatus) {
         dl->AddCircleFilled(ImVec2(sp.x + 4 * S, sp.y + 8 * S), 4 * S, A(inGame || inMenu ? Accent() : RGBA(255, 186, 72)), 12);
@@ -1277,7 +1343,7 @@ void DrawMenu(ImVec2 disp) {
     // ---- content
     g_contentAnim = Approach(g_contentAnim, 1.f, 12.f);
     float ce = EaseOut(g_contentAnim);
-    float cx = a.x + side + 26 * S, cy = a.y + (top ? 90 : 24) * S + hang;
+    float cx = (right ? a.x : a.x + side) + 26 * S, cy = a.y + (top ? 32 * S + topH : 24 * S) + hang;
     float sa = g_alpha;
     g_alpha = e * ce;
     if (!top) Text(dl, F_Big, ImVec2(cx + (1 - ce) * 14 * S, cy), C_TEXT, kTabs[g_cfg.tab].name);
@@ -1297,7 +1363,7 @@ void DrawMenu(ImVec2 disp) {
     float fadeT = Anim("##contentfade", scrollLeft > 4.f ? 1.f : 0.f, 10.f);
     if (fadeT > 0.01f) {
         float fh = 46 * S;
-        ImU32 bgc = WithAlpha(bgCol, g_cfg.opacity * fadeT * e);
+        ImU32 bgc = WithAlpha(bgCol, density * (g_menuGlass ? 0.4f : 1.f) * fadeT * e);
         dl->AddRectFilledMultiColor(ImVec2(cwp.x, cwp.y + cws.y - fh), ImVec2(cwp.x + cws.x, cwp.y + cws.y), WithAlpha(bgc, 0.f), WithAlpha(bgc, 0.f), bgc, bgc);
         ImVec2 ac(cwp.x + cws.x * 0.5f, cwp.y + cws.y - 14 * S + std::sin(g_time * 4.f) * 2 * S);
         dl->PathLineTo(ImVec2(ac.x - 6 * S, ac.y - 3 * S));
@@ -1433,18 +1499,23 @@ void Toast(const std::string& text, int kind, int cat) {
 void UiInit(float w, float h) {
     BuildFonts(h);
     ApplyColors();
+    static bool first = true;
+    if (first) g_cfg.tab = kTabHome;       // every launch begins with it
+    first = false;
     LOG("ui init scale=%.2f", S);
 }
 
 void UiPreFrame() {
     // ZenClient scale changed: rebuild the fonts once the slider is released (outside of a frame)
-    if (std::fabs(g_cfg.menuScale - g_appliedMenuScale) > 0.001f && !ImGui::GetIO().MouseDown[0]) {
+    if ((std::fabs(g_cfg.menuScale - g_appliedMenuScale) > 0.001f || g_cfg.menuFont != g_appliedFont) && !ImGui::GetIO().MouseDown[0]) {
         BuildFonts(g_fontH);
         ImGui_ImplDX11_InvalidateDeviceObjects();
         g_menuPos = ImVec2(-1, -1);
         LOG("ui scale -> %.2f (S=%.2f)", g_cfg.menuScale, S);
     }
 }
+
+bool UiWantsBlur() { return g_cfg.blurOn; }
 
 int UiMenuKeyVk() { return kMenuKeys[std::clamp(g_cfg.menuKey, 0, kMenuKeyCount - 1)].vk; }
 const char* UiMenuKeyName() { return MenuKeyName(); }
@@ -1465,7 +1536,7 @@ bool UiPauseActive() {
     return pause && !g_open && !g_disclaimerOpen;
 }
 
-bool UiCapturingKey() { return g_bindCapture >= 0 && g_open && (g_cfg.tab == kTabKeys || g_cfg.menuStyle == 1); }
+bool UiCapturingKey() { return g_bindCapture >= 0 && g_open && (g_cfg.tab == kTabKeys || g_cfg.tab == kTabTime || g_cfg.tab == kTabRoute || g_cfg.tab == kTabTrain); }
 void UiCancelKey() { g_bindCapture = -1; }
 bool UiKeyUsed(int vk) { return BindOwner(vk) >= 0; }
 void UiKeyDown(int vk) {
@@ -1497,7 +1568,12 @@ void UiFrame(float dt) {
     g_dt = dt;
     g_time += dt;
     PruneAnims();
+    UpdateAccent();
+    g_overGlass = false;
+    if (BlurReady()) BlurSettings(g_cfg.blurPower, g_cfg.blurSat);
     ProcessFileDialog();
+    RulesSync();
+    GuideSync();
     if (!UiCapturingKey()) g_bindCapture = -1;
     if (!g_open && ThemePreviewActive()) {   // the menu was closed without a decision
         ThemePreviewEnd(false);
@@ -1512,7 +1588,10 @@ void UiFrame(float dt) {
     DrawDisclaimer(disp);
     DrawWatermark(ImGui::GetForegroundDrawList(), disp);
     DrawPvp(ImGui::GetBackgroundDrawList(), disp);
+    DrawWorld(ImGui::GetBackgroundDrawList(), disp);
+    DrawGuide(ImGui::GetBackgroundDrawList(), disp);
     DrawHud(ImGui::GetForegroundDrawList(), disp);
     DrawRadar(ImGui::GetForegroundDrawList(), disp);
+    DrawOverlays(ImGui::GetBackgroundDrawList(), disp);
     DrawToasts(ImGui::GetForegroundDrawList(), disp);
 }

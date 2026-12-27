@@ -4,6 +4,7 @@
 #include "state.hpp"
 #include "features.hpp"
 #include "log.hpp"
+#include "blur.hpp"
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -300,6 +301,12 @@ void Render(IDXGISwapChain* sc) {
     FeedInput();
     io.MouseDrawCursor = false;  // the real (OS) cursor is shown instead; see UpdateCursor()
     ImGui::NewFrame();
+    if (!UiWantsBlur()) BlurOff();
+    else {
+        static int told = -1;
+        int ok = BlurPrepare(g_dev, g_ctx, (int)g_bbW, (int)g_bbH, (int)g_bbFmt);
+        if (ok != told) { told = ok; LOG("blur: %s", ok ? "ready" : "not available, plain colours are used"); }
+    }
     UiFrame(dt);
     ImGui::Render();
 

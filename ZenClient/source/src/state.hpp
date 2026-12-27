@@ -16,7 +16,11 @@ enum ToastCat { TC_General = 0, TC_Configs, TC_Themes, TC_Game, TC_Count };
 // Actions that can be bound to a key; kBinds (state.cpp) describes them in the same order.
 enum BindAct { BA_Restart = 0, BA_Pause, BA_ToMenu,             // actions of the game's pause menu
                BA_God, BA_Invisible, BA_Freeze, BA_Fly, BA_Noclip, BA_Speed, BA_Fov, BA_Time,
-               BA_FullBright, BA_Hitboxes, BA_Radar, BA_Hud, BA_Clean, BA_Count };
+               BA_FullBright, BA_Hitboxes, BA_Radar, BA_Hud, BA_Clean,
+               BA_Rewind, BA_Mark, BA_Return,
+               BA_StepNext, BA_StepBack, BA_Guide, BA_MomentSave, BA_MomentLoad, BA_Crosshair,
+               BA_Slot1, BA_Slot2, BA_Slot3, BA_Slot4, BA_Slot5, BA_Slot6, BA_Count };
+inline constexpr int kSlots = 6;
 
 struct Config {
     // Client
@@ -117,11 +121,41 @@ struct Config {
     int menuAnim = 0;              // 0 rise, 1 slide, 2 fade, 3 none
     int menuKey = 0;               // index into kMenuKeys (ui.cpp)
     bool menuStatus = true;        // game state in the sidebar
-    int menuStyle = 0;             // 0 window, 1 list (a column per section, whole screen), 2 tabs on top, 3 side panel
-    float menuColW = 330.f;        // list: least width of a column
-    int menuFold = 0;              // list: folded columns, bit per section
+    int menuStyle = 2;             // 2 tabs on top, 3 side panel (0 was the window, gone in 3.0.5; 1 the list, gone in 3.0.2)
     int menuDecor = 0;             // 0 none, 1 New Year, 2 Halloween, 3 sakura, 4 matrix, 5 space
     float menuDecorK = 1.f;        // how much of it
+    bool menuSideRight = false;    // the tabs on the right side of the window
+    int menuHide = 0;              // hidden tabs, bit per section
+    std::string menuOrder;         // order of the tabs: "4,0,1", the rest follows as usual
+    // the tabs: groups of them in the first row, the tabs of the open group in the second
+    int menuRows = 0;              // 0 groups and their tabs, 1 all the tabs at once in several rows
+    float menuTabH = 38.f; int menuTabLook = 0;  // height of a tab; 0 plates, 1 lines, 2 filled
+    bool menuGroupCaps = true;     // names of the groups in the side panel
+    std::string menuGroups, menuGroupName[5];    // tabs moved to other groups "17:3,4:1"; own names of the groups
+    int menuFont = 0;              // 0 Inter, then fonts of Windows (kMenuFonts in ui.cpp)
+    float menuRow = 1.f, menuGap = 6.f;          // height of the rows, space between them
+    int menuFill = 0;              // background: 0 one colour, 1 two colours
+    float menuBg2[3] = {0.11f, 0.06f, 0.19f};
+    float menuFillAngle = 30.f;
+    int menuPattern = 0;           // 0 none, 1 dots, 2 grid, 3 diagonals
+    float menuPatternA = 0.06f;
+    int menuOutline = 0;           // 0 thin, 1 accent, 2 none
+    float menuShadow = 1.f;
+    float menuText[3] = {236 / 255.f, 238 / 255.f, 242 / 255.f}, menuText2[3] = {140 / 255.f, 146 / 255.f, 158 / 255.f};
+    // cards (rows) of the menu
+    float menuCard[3] = {24 / 255.f, 27 / 255.f, 34 / 255.f};
+    float menuCardA = 1.f, menuCardRadius = 11.f, menuCardBorder = 1.f;
+    int menuSwitch = 0;            // 0 switch, 1 square switch, 2 check box, 3 lamp
+    int menuSlider = 0;            // 0 thin with a knob, 1 thick bar, 2 line with a mark
+    bool accentRainbow = false;    // the accent colour goes round the colour wheel
+    float accentRainbowSpeed = 1.f;
+    // ---- blur (frosted glass)
+    bool blurOn = true;
+    float blurPower = 0.5f;        // 0..1
+    float blurTint = 0.62f;        // density of the colour over the blurred picture
+    float blurSat = 1.15f;         // saturation of the blurred picture
+    bool blurMenu = true, blurCui = true, blurToast = true, blurHud = false;
+    bool blurBack = false;         // the whole game behind the open menu
     // ---- game modes
     int pvpMode = 0;               // GameModeId (modes.hpp) chosen in the menu
     int pvpBestWave = 0, pvpBestKills = 0;      // records
@@ -135,9 +169,37 @@ struct Config {
     bool pvpGrab = false;          // he can also grab the player up close
     bool pvpHeal = true;           // a won round restores the health
     bool pvpFx = true;             // red edges and the hit mark
+    // ---- map, rewind, rules, sense
+    bool worldLog = true;          // the map and the log of the runs are kept
+    float rewindSpeed = 3.f; bool rewindFoes = true;
+    bool autoOn = true; std::string autoRules;   // world::RulesText
+    float autoSlow = 0.4f;         // time speed of the rule "slow down"
+    bool senseOn = false; float senseDist = 15.f;
+    // ---- the pointer to the goal, routes
+    bool guideOn = true; int guideStyle = 0;     // 0 mark and arrow, 1 arrow, 2 mark
+    bool guideAccent = true, guideName = true, guideDist = true, guideLine = false;
+    float guideCol[3] = {1.f, 0.80f, 0.30f};
+    float guideSize = 1.f, guideAlpha = 1.f, guideRing = 0.16f;    // ring: distance of the arrow from the middle, part of the screen height
+    bool routeOn = true, routeAuto = true, routeEarly = true, routeTell = true;
+    std::string routeName; float routeReach = 2.f;
+    bool routePanel = true, routeTexts = true, routeCount = true;
+    int routePos = 1, routeNext = 3; float routeScale = 1.f, routeAlpha = 0.85f, routeOffY = 0.f;
+    // ---- training
+    int momentSlot = 0; bool momentFoes = true, momentItem = true;
+    int caughtAct = 0;             // after being caught: 0 nothing, 1 restart the run, 2 back to the moment
+    bool kitOn = false, kitDay = false; std::string kitItem, kitMark;
+    std::string slotItem[kSlots];
+    // ---- crosshair, keys and speed on the screen
+    bool crossOn = false, crossOutline = true, crossDot = false, crossAccent = false; int crossStyle = 0;    // 0 cross, 1 dot, 2 circle, 3 T, 4 square, 5 X
+    float crossSize = 7.f, crossThick = 2.f, crossGap = 4.f, crossAlpha = 1.f, crossCol[3] = {1.f, 1.f, 1.f};
+    bool keysOn = false, keysMove = true, keysExtra = true, keysMouse = true, keysAccent = true; int keysPos = 2, keysLook = 0;      // 0 plates, 1 outlines, 2 letters
+    float keysScale = 1.f, keysAlpha = 0.8f, keysRad = 8.f, keysOffX = 0.f, keysOffY = 0.f, keysCol[3] = {0.4f, 0.75f, 1.f};
+    std::string keysOwn = "E";
+    bool speedOn = false, speedTop = true, speedBar = true, speedAccent = true; int speedPos = 0;     // 0 under the crosshair, 1 at the bottom
+    float speedScale = 1.f, speedOff = 60.f, speedCol[3] = {1.f, 1.f, 1.f};
     // ---- watermark
     int wmPos = 0;                 // 0 top centre, 1 top left, 2 top right, 3 bottom left, 4 bottom centre, 5 bottom right
-    int wmStyle = 0;               // 0 pill, 1 rectangle, 2 text only
+    int wmStyle = 0;               // 0 pill, 1 rectangle, 2 text only, 3 a capsule for each element, 4 a bar across the screen
     bool wmName = true, wmFps = true, wmTime = false, wmCoins = false, wmStatus = false, wmDot = true;
     bool wmDay = true;             // current day while in a run
     std::string wmText = "ZenClient";
@@ -145,6 +207,19 @@ struct Config {
     bool wmFrame = false, wmGraph = false, wmBorder = true, wmTextAccent = false;
     float wmBgCol[3] = {0.024f, 0.027f, 0.035f};
     float wmOffX = 0.f, wmOffY = 0.f;
+    std::string wmNote = "{date}", wmOrder;      // own text; order of the elements (WmEl), "" = the usual one
+    bool wmNoteOn = false, wmDate = false, wmRun = false, wmEnemy = false, wmMods = false, wmVersion = false;
+    int wmTimeFmt = 0, wmGraphKind = 0; float wmGraphW = 66.f;
+    bool wmColumn = false, wmRadOn = false, wmUpper = false, wmOutline = false, wmPulse = true;
+    float wmHeight = 34.f, wmPad = 14.f, wmGap = 9.f, wmRad = 10.f, wmTextK = 1.f, wmSpace = 0.f;
+    int wmFont = 0, wmSep = 0, wmLine = 0, wmIcon = 0;
+    int wmFill = 0;                // 0 one colour, 1 two colours, 2 two colours that move
+    float wmFillCol[3] = {0.05f, 0.22f, 0.16f}, wmOpacity = 1.f;
+    bool wmColOn = false;          // the colours below are used
+    float wmNameCol[3] = {0.925f, 0.933f, 0.949f}, wmTextCol[3] = {0.784f, 0.804f, 0.839f}, wmSepCol[3] = {1, 1, 1}, wmDotCol[3] = {0.204f, 0.827f, 0.471f}, wmEdgeCol[3] = {1, 1, 1}, wmGlowCol[3] = {0.27f, 0.87f, 0.55f};
+    int wmFx = 0; bool wmFxAll = false; float wmFxSpeed = 1.f;
+    int wmEdge = 0; float wmEdgeW = 1.f, wmEdgeA = 0.08f, wmGlow = 0.f, wmShadow = 0.55f;
+    int wmShow = 0, wmEnter = 0;   // 0 always, 1 in a run, 2 in the main menu, 3 while this menu is closed; 0 slides in, 1 fades in
     // ---- information panel, radar
     bool hudOn = false;
     int hudPos = 1;                // 0 top left, 1 top right, 2 bottom left, 3 bottom right
@@ -378,6 +453,7 @@ bool ThemeDelete(const std::string& name);
 std::string ThemesFolder();
 void ThemePushUndo();                                  // call before changing the look
 bool ThemeUndo();
+void ThemeResetWindow();                               // the look of the ZenClient window: defaults
 size_t ThemeUndoCount();
 // Preview: the look changes on screen but nothing is written until it is accepted.
 void ThemePreviewBegin();

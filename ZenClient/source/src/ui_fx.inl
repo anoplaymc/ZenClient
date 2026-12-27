@@ -14,9 +14,9 @@ struct AccentSwap {
     float saved[3];
     bool on;
     AccentSwap(bool use, const float* c) : on(use) {
-        if (on) { memcpy(saved, g_cfg.accent, sizeof saved); memcpy(g_cfg.accent, c, sizeof saved); }
+        if (on) { memcpy(saved, g_accent, sizeof saved); memcpy(g_accent, c, sizeof saved); }
     }
-    ~AccentSwap() { if (on) memcpy(g_cfg.accent, saved, sizeof saved); }
+    ~AccentSwap() { if (on) memcpy(g_accent, saved, sizeof saved); }
     AccentSwap(const AccentSwap&) = delete;
     AccentSwap& operator=(const AccentSwap&) = delete;
 };
@@ -116,16 +116,15 @@ void Aurora(ImDrawList* dl, ImVec2 a, ImVec2 b, float strength, bool inside) {
     dl->PopClipRect();
 }
 
-void PanelPattern(ImDrawList* dl, ImVec2 a, ImVec2 b) {
-    if (g_cfg.cuiPattern == 0 || g_cfg.cuiPatternA < 0.004f || b.x - a.x < 8.f || b.y - a.y < 8.f) return;
-    ImU32 col = A(Cc(CC_Border, RGBA(255, 255, 255, g_cfg.cuiPatternA)));
+void Pattern(ImDrawList* dl, ImVec2 a, ImVec2 b, int kind, float strength, ImU32 col) {
+    if (kind == 0 || strength < 0.004f || b.x - a.x < 8.f || b.y - a.y < 8.f) return;
     float step = 30 * S;
     dl->PushClipRect(a, b, true);
-    if (g_cfg.cuiPattern == 1) {
+    if (kind == 1) {
         float d = std::max(1.f, 1.2f * S);
         for (float y = a.y + step * 0.5f; y < b.y; y += step)
             for (float x = a.x + step * 0.5f; x < b.x; x += step) dl->AddRectFilled(ImVec2(x - d, y - d), ImVec2(x + d, y + d), col);
-    } else if (g_cfg.cuiPattern == 2) {
+    } else if (kind == 2) {
         for (float x = a.x + step; x < b.x; x += step) dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), col);
         for (float y = a.y + step; y < b.y; y += step) dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), col);
     } else {
@@ -133,6 +132,23 @@ void PanelPattern(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         for (float x = a.x - h; x < b.x; x += step) dl->AddLine(ImVec2(x, b.y), ImVec2(x + h, a.y), col);
     }
     dl->PopClipRect();
+}
+
+void PanelPattern(ImDrawList* dl, ImVec2 a, ImVec2 b) { Pattern(dl, a, b, g_cfg.cuiPattern, g_cfg.cuiPatternA, A(Cc(CC_Border, RGBA(255, 255, 255, g_cfg.cuiPatternA)))); }
+
+// ------------------------------------------------------------------ frosted glass (blur.hpp)
+bool Glass(bool part) { return part && g_cfg.blurOn && BlurReady(); }
+// Filled panel: with glass the blurred picture lies under the colour, which gets thinner.
+void Panel(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float r, bool glass, ImDrawFlags fl = 0) {
+    if (glass) { BlurRect(dl, a, b, r, g_alpha, fl); col = WithAlpha(col, g_cfg.blurTint); }
+    dl->AddRectFilled(a, b, A(col), r, fl);
+}
+// The overlay (watermark, panel, radar, notifications) shares one blurred picture, taken when the first of them needs it.
+bool g_overGlass = false;
+bool OverGlass(ImDrawList* dl, bool part) {
+    if (!Glass(part)) return false;
+    if (!g_overGlass) { g_overGlass = true; BlurCapture(dl); }
+    return true;
 }
 
 void Vignette(ImDrawList* dl, ImVec2 disp, float k) {

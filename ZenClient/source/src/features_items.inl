@@ -90,14 +90,18 @@ void Give(int i) {
     timer = 0;
 }
 
+int HeldNow() {
+    if (ready && g_inGame)
+        if (Il2CppObject* pick = Ref(Status(), O.pick))
+            for (int i = 0; i < kGameItemCount; ++i) if (U::ActiveSelf(HandOf(pick, i))) return i;
+    return -1;
+}
 // What is held, for the menu.
 void Tick(float dt) {
     if ((timer -= dt) > 0) return;
     timer = 0.25f;
-    int held = -1;
-    if (ready && g_menuOpen && g_inGame)
-        if (Il2CppObject* pick = Ref(Status(), O.pick))
-            for (int i = 0; i < kGameItemCount && held < 0; ++i) if (U::ActiveSelf(HandOf(pick, i))) held = i;
+    int held = g_menuOpen ? HeldNow() : -1;
+
     std::lock_guard<std::mutex> lk(g_snap.mtx);
     g_snap.held = held;
 }

@@ -1,6 +1,6 @@
 // ZenClient - the only place where the version is written. The launcher compares it with update.json of the repository.
 #pragma once
-#define ZEN_VERSION "2.9.3"
+#define ZEN_VERSION "3.0"
 #define ZEN_REPO "anoplaymc/ZenClient"
 #define ZEN_BRANCH "main"
 // The beta channel of the launcher: another repository, every version of it is required.

@@ -64,7 +64,7 @@ while ($run.Count) { Wait-One }
 if ($failed) { Write-Output "$failed file(s) failed"; exit 1 }
 if ($NoLink) { exit 0 }
 
-$libs = '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldwmapi', '-limm32', '-lgdi32', '-lcomdlg32', '-lshell32', '-lwinhttp', '-luser32', '-lkernel32'
+$libs = '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldwmapi', '-limm32', '-lgdi32', '-lcomdlg32', '-lshell32', '-lole32', '-luuid', '-lwindowscodecs', '-lwinhttp', '-luser32', '-lkernel32'
 $dll = $units | Where-Object { $_[1] -notlike 'exe_*' } | ForEach-Object { Join-Path $Obj $_[1] }
 & g++ -shared -static -s -o $OutDll @dll @libs '-Wl,--subsystem,windows'
 if ($LASTEXITCODE) { exit 1 }

@@ -229,119 +229,12 @@ void DecorFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float R, ImVec2 logo, bool f
     dl->PopClipRect();
 }
 
-// ------------------------------------------------------------------ list: a column per section over the whole screen
-void DrawMenuList(ImVec2 disp, float e, ImU32 bgCol) {
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(disp);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, e);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!g_open) fl |= ImGuiWindowFlags_NoInputs;
-    ImGui::Begin("##zenmenu", nullptr, fl);
-    static bool wasOpen = false;
-    bool appear = g_open && (!wasOpen || ImGui::IsWindowAppearing());
-    wasOpen = g_open;
-    if (g_open && ImGui::IsWindowAppearing()) ImGui::SetWindowFocus();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float hang = g_cfg.menuDecor == 1 ? 16 * S : 0.f;       // room for the garland
-    float headH = 58 * S + hang, gap = 10 * S, m = 14 * S;
-    dl->AddRectFilled(ImVec2(0, 0), disp, A(WithAlpha(bgCol, g_cfg.opacity * 0.80f)));
-    DecorInside(dl, ImVec2(0, 0), disp);
-
-    // ---- header
-    ImVec2 lp(m + 4 * S, 15 * S + hang);
-    dl->AddRectFilled(lp, ImVec2(lp.x + 30 * S, lp.y + 30 * S), A(RGBA(6, 7, 9)), 9 * S);
-    dl->AddRect(lp, ImVec2(lp.x + 30 * S, lp.y + 30 * S), A(Accent(0.35f)), 9 * S);
-    dl->AddCircleFilled(ImVec2(lp.x + 15 * S, lp.y + 15 * S), 5 * S, A(RGBA(52, 211, 120)), 20);
-    Text(dl, F_Title, ImVec2(lp.x + 42 * S, lp.y + 3 * S), C_TEXT, "ZenClient");
-    float hx = lp.x + 42 * S + TextSize(F_Title, "ZenClient").x + 14 * S;
-    float hw = disp.x * 0.5f - 170 * S - hx;        // the watermark stands in the middle
-    if (hw > 60 * S) TextFit(dl, F_Small, ImVec2(hx, lp.y + 9 * S), C_DIM, "v" ZEN_VERSION "  ·  нажмите на заголовок, чтобы свернуть колонку  ·  Shift + колесо — вбок", hw);
-    ImGui::SetCursorScreenPos(ImVec2(disp.x - m - 130 * S, 13 * S + hang));
-    if (Button("lclose", "Закрыть", ImVec2(130 * S, 34 * S), false, F_Body)) UiSetMenuOpen(false);
-    if (g_cfg.menuFold) {
-        ImGui::SetCursorScreenPos(ImVec2(disp.x - m - 130 * S - 168 * S, 13 * S + hang));
-        if (Button("lunfold", "Развернуть все", ImVec2(158 * S, 34 * S), false, F_Body)) { g_cfg.menuFold = 0; ConfigMarkDirty(); }
-    }
-
-    // ---- columns
-    float barH = ThemePreviewActive() ? 58 * S : 0.f;
-    float areaW = disp.x - 2 * m, areaH = disp.y - headH - m - barH, foldW = 46 * S, minW = std::max(g_cfg.menuColW, 280.f) * S;
-    int openN = 0;
-    for (int i = 0; i < kTabCount; ++i) openN += !(g_cfg.menuFold >> i & 1);
-    float rest = areaW - (kTabCount - openN) * (foldW + gap) - (openN - 1) * gap;
-    float colW = openN ? std::max(minW, rest / openN) : minW;
-    colW = std::min(colW, 620 * S);
-    float total = openN * colW + (kTabCount - openN) * foldW + (kTabCount - 1) * gap;
-    bool scroll = total > areaW + 1.f;
-    ImGui::SetCursorScreenPos(ImVec2(m, headH));
-    ImGui::BeginChild("##cols", ImVec2(areaW, areaH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_HorizontalScrollbar | (scroll ? 0 : ImGuiWindowFlags_NoScrollbar));
-    ImVec2 o = ImGui::GetCursorScreenPos();
-    float colH = areaH - (scroll ? 14 * S : 0.f);
-    float x = o.x;
-    static float dragX = 0.f, dragScroll = 0.f;
-    for (int i = 0; i < kTabCount; ++i) {
-        bool fold = g_cfg.menuFold >> i & 1;
-        float t = Anim(ImHashStr("##fold") + i, fold ? 0.f : 1.f, 14.f);
-        float w = foldW + (colW - foldW) * t;
-        ImVec2 a(x, o.y + (1 - e) * (14 + 7 * i) * S), b(x + w, a.y + colH);
-        if (appear && i == g_cfg.tab && scroll) ImGui::SetScrollX(std::clamp(a.x - o.x - (areaW - w) * 0.5f, 0.f, total - areaW));
-        x += w + gap;
-        bool visible = b.x > m - 40 * S && a.x < disp.x - m + 40 * S;
-        if (visible) {
-            dl = ImGui::GetWindowDrawList();
-            float R = std::min(g_cfg.menuRadius, 18.f) * S;
-            dl->AddRectFilled(a, b, A(WithAlpha(LerpCol(bgCol, IM_COL32_WHITE, 0.03f), g_cfg.opacity)), R);
-            dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.07f)), R);
-            if (g_cfg.menuGlow) dl->AddRectFilledMultiColor(ImVec2(a.x + R, a.y), ImVec2(b.x - R, a.y + 2 * S), A(Accent(0.f)), A(Accent(0.8f)), A(Accent(0.8f)), A(Accent(0.f)));
-            // header: a click folds the column, dragging moves the whole row
-            char id[16]; snprintf(id, sizeof id, "##tab%d", i);
-            ImGui::SetCursorScreenPos(a);
-            bool click = ImGui::InvisibleButton(id, ImVec2(w, t < 0.5f ? colH : 48 * S));
-            if (ImGui::IsItemActivated()) { dragX = ImGui::GetIO().MousePos.x; dragScroll = ImGui::GetScrollX(); }
-            bool dragged = std::fabs(ImGui::GetIO().MousePos.x - dragX) > 6 * S && ImGui::GetActiveID() != 0;
-            if (ImGui::IsItemActive() && ImGui::IsMouseDown(0) && dragged) ImGui::SetScrollX(dragScroll - (ImGui::GetIO().MousePos.x - dragX));
-            if (click && !(std::fabs(ImGui::GetIO().MousePos.x - dragX) > 6 * S && ImGui::GetIO().MouseReleased[0])) { g_cfg.menuFold ^= 1 << i; g_cfg.tab = i; ConfigMarkDirty(); }
-            float hv = Anim(ImHashStr(id), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f);
-            ImU32 ic = LerpCol(Accent(), C_TEXT, hv * 0.3f);
-            if (t < 0.5f) {
-                DrawIcon(dl, kTabs[i].icon, ImVec2(a.x + w * 0.5f, a.y + 24 * S), 8 * S, A(ic));
-                int v0 = dl->VtxBuffer.Size;
-                ImVec2 ts = TextSize(F_Semi, kTabs[i].name), c(a.x + w * 0.5f, a.y + 50 * S + ts.x * 0.5f);
-                Text(dl, F_Semi, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), LerpCol(C_DIM, C_TEXT, hv), kTabs[i].name);
-                RotateVerts(dl, v0, c, -IM_PI * 0.5f);
-            } else {
-                float tx = a.x + (g_cfg.menuIcons ? 42 : 16) * S;
-                if (g_cfg.menuIcons) DrawIcon(dl, kTabs[i].icon, ImVec2(a.x + 24 * S, a.y + 24 * S), 8 * S, A(ic));
-                TextFit(dl, F_Title, ImVec2(tx, a.y + (48 * S - F_Title->FontSize) * 0.5f), C_TEXT, kTabs[i].name, w - 60 * S);
-                dl->AddLine(ImVec2(a.x + 12 * S, a.y + 48 * S), ImVec2(b.x - 12 * S, a.y + 48 * S), A(RGBA(255, 255, 255, 0.05f)));
-                ImGui::SetCursorScreenPos(ImVec2(a.x + 10 * S, a.y + 56 * S));
-                char cid[16]; snprintf(cid, sizeof cid, "##col%d", i);
-                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, e * t);
-                float sa = g_alpha;
-                g_alpha = sa * std::clamp(t * 2 - 1, 0.f, 1.f);
-                ImGui::BeginChild(cid, ImVec2(w - 16 * S, std::max(40 * S, colH - 64 * S)), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * S, 4 * S));
-                DrawTab(i);
-                ImGui::Dummy(ImVec2(0, 8 * S));
-                ImGui::PopStyleVar();
-                ImGuiWindow* cw = ImGui::GetCurrentWindow();       // a column never scrolls sideways, the row does
-                for (ImVec2* q : {&cw->DC.CursorMaxPos, &cw->DC.IdealMaxPos}) q->x = std::min(q->x, cw->WorkRect.Max.x);
-                ImGui::EndChild();
-                g_alpha = sa;
-                ImGui::PopStyleVar();
-            }
-        }
-    }
-    // the full width, also when the last columns were not drawn
-    ImGui::SetCursorScreenPos(ImVec2(o.x + total - 1.f, o.y));
-    ImGui::Dummy(ImVec2(1.f, 1.f));
-    ImGui::EndChild();
-    dl = ImGui::GetWindowDrawList();
-    DecorFrame(dl, ImVec2(0, 0), disp, 0.f, lp, true);
-    if (barH > 0) { float bw = std::min(700 * S, disp.x - 2 * m); PreviewBar(ImVec2((disp.x - bw) * 0.5f, disp.y - barH), bw, 48 * S); }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar();
-    g_alpha = 1.f;
+// Background of the window: one or two colours, a pattern, the blurred game under them.
+void MenuBack(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 bgCol, float R, bool glass) {
+    const Config& c = g_cfg;
+    float k = glass ? c.blurTint : c.opacity;
+    if (glass) BlurRect(dl, a, b, R, g_alpha);
+    if (c.menuFill == 1) AngleGradient(dl, a, b, A(WithAlpha(bgCol, k)), A(Col3(c.menuBg2, k)), c.menuFillAngle, 0.5f, R);
+    else dl->AddRectFilled(a, b, A(WithAlpha(bgCol, k)), R);
+    if (c.menuPattern) Pattern(dl, ImVec2(a.x + R * 0.3f, a.y + R * 0.3f), ImVec2(b.x - R * 0.3f, b.y - R * 0.3f), c.menuPattern, c.menuPatternA, A(RGBA(255, 255, 255, c.menuPatternA)));
 }

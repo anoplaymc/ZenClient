@@ -2,15 +2,15 @@
 // Included from ui.cpp inside its anonymous namespace.
 
 void Card(ImDrawList* dl, ImVec2 p, ImVec2 b, float hv = 0.f, bool active = false, float r = 12.f) {
-    dl->AddRectFilled(p, b, A(LerpCol(RGBA(24, 27, 34), RGBA(30, 34, 43), hv)), r * S);
-    dl->AddRect(p, b, A(active ? Accent(0.6f) : RGBA(255, 255, 255, 0.05f)), r * S);
+    dl->AddRectFilled(p, b, A(CardCol(hv)), CardR(r - 11));
+    dl->AddRect(p, b, A(active ? Accent(0.6f) : Edge()), CardR(r - 11));
 }
 void Note(const char* t, bool accent = false) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x;
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = WrappedHeight(F_Small, t, w - 28 * S) + 18 * S;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(accent ? Accent(0.08f) : RGBA(255, 255, 255, 0.03f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(accent ? Accent(0.08f) : RGBA(255, 255, 255, 0.03f)), CardR());
     TextWrapped(dl, F_Small, ImVec2(p.x + 14 * S, p.y + 9 * S), C_DIM, t, w - 28 * S);
     ImGui::Dummy(ImVec2(w, h + 4 * S));
 }
@@ -52,7 +52,7 @@ float TakeEdge(int edge, float h, float dispH, float extra = 0.f) {
 }
 
 // The full-screen looks of the menu have buttons where the panel and the radar are.
-bool MenuCovers() { return g_open && (g_cfg.menuStyle == 1 || g_cfg.menuStyle == 3); }
+bool MenuCovers() { return g_open && g_cfg.menuStyle == 3; }
 void DrawHud(ImDrawList* dl, ImVec2 disp) {
     const Config& c = g_cfg;
     static float anim = 0.f;
@@ -98,8 +98,9 @@ void DrawHud(ImDrawList* dl, ImVec2 disp) {
     g_alpha = e;
     ImVec2 a(x, y), bb(x + shownW, y + shownH);
     if (c.hudAlpha > 0.02f) {
+        bool glass = OverGlass(dl, c.blurHud);
         Shadow(dl, a, bb, 10 * S * k, 9 * S, 0.45f * c.hudAlpha);
-        dl->AddRectFilled(a, bb, A(Col3(c.wmBgCol, c.hudAlpha)), 10 * S * k);
+        Panel(dl, a, bb, Col3(c.wmBgCol, c.hudAlpha), 10 * S * k, glass);
         dl->AddRect(a, bb, A(RGBA(255, 255, 255, 0.07f * c.hudAlpha)), 10 * S * k);
         dl->AddRectFilled(ImVec2(left ? a.x : bb.x - 3 * S, a.y + pad), ImVec2(left ? a.x + 3 * S : bb.x, bb.y - pad), A(Accent()), 2 * S);
     }
@@ -138,7 +139,8 @@ void DrawRadar(ImDrawList* dl, ImVec2 disp) {
     ImVec2 o(left ? 12 * S + R : disp.x - 12 * S - R, y + R);
     float sa = g_alpha;
     g_alpha = e;
-    dl->AddCircleFilled(o, R, A(Col3(c.wmBgCol, 0.80f)), 64);
+    if (OverGlass(dl, c.blurHud)) BlurRect(dl, ImVec2(o.x - R, o.y - R), ImVec2(o.x + R, o.y + R), R, g_alpha);
+    dl->AddCircleFilled(o, R, A(Col3(c.wmBgCol, 0.80f * (g_overGlass ? c.blurTint : 1.f))), 64);
     dl->AddCircle(o, R, A(Accent(0.55f)), 64, 1.5f * S);
     dl->AddCircle(o, R * 0.5f, A(RGBA(255, 255, 255, 0.08f)), 48);
     dl->AddLine(ImVec2(o.x - R, o.y), ImVec2(o.x + R, o.y), A(RGBA(255, 255, 255, 0.06f)));
@@ -870,8 +872,8 @@ void BindRow(int act) {
 void TabKeys() {
     const int was = g_bindCapture;
     const bool click = ImGui::IsMouseClicked(0);
-    static const std::pair<int, const char*> groups[] = {{BA_Restart, "ЗАБЕГ (ESC-МЕНЮ ИГРЫ)"}, {BA_God, "ИГРОК И МИР"}, {BA_FullBright, "ЭКРАН"}, {BA_Count, ""}};
-    for (int g = 0; g < 3; ++g) {
+    static const std::pair<int, const char*> groups[] = {{BA_Restart, "ЗАБЕГ (ESC-МЕНЮ ИГРЫ)"}, {BA_God, "ИГРОК И МИР"}, {BA_FullBright, "ЭКРАН"}, {BA_Rewind, "ВРЕМЯ И МЕТКИ"}, {BA_StepNext, "МАРШРУТ И МОМЕНТЫ"}, {BA_Slot1, "БЫСТРЫЕ ПРЕДМЕТЫ"}, {BA_Count, ""}};
+    for (int g = 0; g < 6; ++g) {
         SectionLabel(groups[g].second);
         for (int i = groups[g].first; i < groups[g + 1].first; ++i) BindRow(i);
     }
@@ -905,6 +907,15 @@ void AssignKey(int vk) {
 
 void RunBind(int act, int vk) {
     const BindInfo& bi = kBinds[act];
+    if (act == BA_Rewind) return;                       // held: the game side watches the key itself
+    if (act == BA_StepNext || act == BA_StepBack) { ActionGuide(act == BA_StepNext ? GA_Next : GA_Prev); return; }
+    if (act == BA_MomentSave || act == BA_MomentLoad) { ActionGuide(act == BA_MomentSave ? GA_MomentSave : GA_MomentLoad, g_cfg.momentSlot); return; }
+    if (act >= BA_Slot1 && act < BA_Slot1 + kSlots) {
+        int item = guide::ItemOfKey(g_cfg.slotItem[act - BA_Slot1]);
+        if (item >= 0) ActionGiveItem(item); else Toast(std::string(bi.name) + ": выберите его во вкладке «Тренировка»", TK_Info, TC_Game);
+        return;
+    }
+    if (act == BA_Mark || act == BA_Return) { ActionWorld(act == BA_Mark ? WA_Mark : WA_GoMark, -1); return; }
     if (!bi.flag) {
         if (g_cfg.bindConfirm && act != BA_Pause && !(g_bindSure == act && g_time - g_bindSureT < 2.5f)) {
             g_bindSure = act; g_bindSureT = g_time;

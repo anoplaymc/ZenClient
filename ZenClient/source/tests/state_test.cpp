@@ -142,12 +142,26 @@ int main(int argc, char** argv) {
     }
     CHECK(ThemeUndoCount() == (size_t)ThemeBuiltinCount());
     {   // a theme brings the decoration, but not the look of the menu, the columns or the PvP rules
-        Config keep = g_cfg; Config t; g_cfg.menuStyle = 1; g_cfg.menuFold = 5; g_cfg.pvpLevel = 4; g_cfg.menuDecor = 0;
-        CHECK(ThemeBuiltinConfig(7, t) && t.menuDecor == 1 && t.menuStyle == 1 && t.menuFold == 5 && t.pvpLevel == 4);
+        Config keep = g_cfg; Config t; g_cfg.menuStyle = 2; g_cfg.autoRules = "1,0,0,5.00,0;"; g_cfg.pvpLevel = 4; g_cfg.menuDecor = 0;
+        CHECK(ThemeBuiltinConfig(7, t) && t.menuDecor == 1 && t.menuStyle == 2 && t.autoRules == "1,0,0,5.00,0;" && t.pvpLevel == 4);
         CHECK(ThemeBuiltinConfig(6, t) && t.menuDecor == 0);
         g_cfg.pvpHpHis = 1e9f; g_cfg.pvpRounds = 0; g_cfg.menuDecor = 99; std::string wild = ConfigToJson(""), e; ConfigFromJson(wild, nullptr, &e);
         CHECK(g_cfg.pvpHpHis == 1000.f && g_cfg.pvpRounds == 1 && g_cfg.menuDecor == 5);
         g_cfg = keep;
+    }
+    {   // 3.0: folded and hidden tabs, "reset the look" keeps everything else
+        Config keep = g_cfg;
+        g_cfg.menuHide = 2097151; g_cfg.routeName = "Мой \"путь\""; g_cfg.slotItem[5] = "Hammer"; g_cfg.crossSize = 900; g_cfg.menuGroups = "17:3"; g_cfg.menuGroupName[2] = "Ран"; g_cfg.binds[BA_Slot6] = 'Q'; g_cfg.menuTabH = 5; g_cfg.menuStyle = 1; g_cfg.autoRules = "1,0,2,5.00,3;"; g_cfg.rewindSpeed = 99; g_cfg.wmStyle = 9; g_cfg.wmFx = -4; g_cfg.wmHeight = 900; g_cfg.wmOrder = "3,1"; g_cfg.wmNote = "{fps} | \"к/с\""; g_cfg.wmGlowCol[1] = 0.25f; g_cfg.wmEdge = 2; g_cfg.senseDist = -3; g_cfg.binds[BA_Rewind] = 'Z'; g_cfg.menuOrder = "3,1"; g_cfg.blurTint = 7; g_cfg.menuCardRadius = -4;
+        std::string js = ConfigToJson(""), e; CHECK(ConfigFromJson(js, nullptr, &e));
+        CHECK(g_cfg.routeName == "Мой \"путь\"" && g_cfg.slotItem[5] == "Hammer" && g_cfg.crossSize == 40.f && g_cfg.menuGroups == "17:3" && g_cfg.menuGroupName[2] == "Ран" && g_cfg.binds[BA_Slot6] == 'Q' && g_cfg.menuTabH == 30.f);
+    CHECK(g_cfg.menuStyle == 2 && g_cfg.autoRules == "1,0,2,5.00,3;" && g_cfg.rewindSpeed == 8.f && g_cfg.wmStyle == 4 && g_cfg.wmFx == 0 && g_cfg.wmHeight == 64.f && g_cfg.wmOrder == "3,1" && g_cfg.wmNote.find("{fps}") == 0 && g_cfg.wmGlowCol[1] == 0.25f && g_cfg.wmEdge == 2 && g_cfg.senseDist == 5.f);     // 0 was the window, 1 the list
+        { std::string old = js; size_t p = old.find("\"menu_order\""); old.insert(p, "\"menu_fold\": 5, \"menu_col_w\": 400, \"granny_model\": \"cook\", "); CHECK(ConfigFromJson(old, nullptr, &e) && ConfigToJson("").find("menu_fold") == std::string::npos && ConfigToJson("").find("granny_model") == std::string::npos); }   // settings of older versions
+        CHECK(g_cfg.menuHide == 2097151 && g_cfg.menuOrder == "3,1" && g_cfg.blurTint == 1.f && g_cfg.menuCardRadius == 0.f);
+        Config t; CHECK(ThemeBuiltinConfig(12, t) && t.menuOrder == "3,1" && t.menuHide == 2097151 && t.blurHud);   // a theme does not touch the tabs
+        g_cfg.god = true; g_cfg.menuKey = VK_F7; g_cfg.cuiLayout = 3;
+        size_t undo = ThemeUndoCount(); ThemeResetWindow();
+        CHECK(g_cfg.god && g_cfg.menuKey == VK_F7 && g_cfg.cuiLayout == 3 && g_cfg.menuHide == 0 && g_cfg.menuOrder.empty() && g_cfg.blurTint == Config().blurTint && ThemeUndoCount() >= undo);
+        ThemeUndo(); g_cfg = keep;
     }
     while (ThemeUndo()) {}
     ConfigCurrent(b);
@@ -212,7 +226,7 @@ int main(int argc, char** argv) {
         std::sort(names.begin(), names.end());
         CHECK(names.size() > 150 && std::unique(names.begin(), names.end()) == names.end());
         for (int k : {0, VK_LBUTTON, VK_RBUTTON, VK_ESCAPE, VK_LWIN, VK_SHIFT, 255, 300, -1}) CHECK(!KeyBindable(k));
-        for (int i = 0; i < BA_Count; ++i) { CHECK(kBinds[i].key && kBinds[i].name && (kBinds[i].flag != nullptr) == (i >= BA_God)); CHECK(ConfigSetByName(kBinds[i].key, std::to_string(VK_F1 + i))); CHECK(g_cfg.binds[i] == VK_F1 + i); }
+        for (int i = 0; i < BA_Count; ++i) { CHECK(kBinds[i].key && kBinds[i].name && (kBinds[i].flag != nullptr) == ((i >= BA_God && i < BA_Rewind) || i == BA_Guide || i == BA_Crosshair)); CHECK(ConfigSetByName(kBinds[i].key, std::to_string(VK_F1 + i))); CHECK(g_cfg.binds[i] == VK_F1 + i); }
         ConfigSave(); std::fill(std::begin(g_cfg.binds), std::end(g_cfg.binds), 0); ConfigLoad();
         for (int i = 0; i < BA_Count; ++i) CHECK(g_cfg.binds[i] == VK_F1 + i);
         std::string js = ConfigToJson("");

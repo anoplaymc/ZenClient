@@ -128,7 +128,7 @@ Il2CppObject* AiOf(Il2CppObject* ec, Foe& f) {
 
 void hk_ShootUpdate(Il2CppObject* self, const MethodInfo* mi) { inShot = On(); o_ShootUpdate(self, mi); inShot = false; }
 void hk_NormalDeath(Il2CppObject* self, const MethodInfo* mi) {
-    if (g_cfg.god) return;
+    if (God()) return;
     if (phase == PH_Run) {
         if (over) return;
         if (inShot && Def().health && !il2::At<bool>(self, off_killed)) {
@@ -157,7 +157,7 @@ void Shot(int i, Il2CppObject* self, const MethodInfo* mi) {
         if (Def().health) f.hp -= g_cfg.pvpDmgMine * k; else f.hp = 0;
         ++hits;
         if (f.hp > 0.5f) {
-            if (ai && f.chase && !g_cfg.invisible) il2::Invoke(f.chase, ai, nullptr);     // turns on the attacker
+            if (ai && f.chase && !Invis()) il2::Invoke(f.chase, ai, nullptr);     // turns on the attacker
             if (Il2CppObject* snd = ai && m_Play ? Ref(ai, f.hit) : nullptr) il2::Invoke(m_Play, snd, nullptr);
             return;
         }
@@ -378,7 +378,7 @@ void Enemy(Il2CppObject* ec, int i, float dt, bool dead) {
     f.huntT -= dt;
     auto flag = [&](int off) -> bool& { return il2::At<bool>(ai, off); };
     if (!g_cfg.pvpHunt && mode != GM_Survive) return;
-    if (g_cfg.invisible || hidden || f.huntT > 0 || !dayReady || dead || flag(f.chasing) || flag(f.dying) || flag(f.caught) || flag(f.blind)) return;
+    if (Invis() || hidden || f.huntT > 0 || !dayReady || dead || flag(f.chasing) || flag(f.dying) || flag(f.caught) || flag(f.blind)) return;
     Il2CppObject* pl = Ref(ai, f.player);
     if (!pl) return;
     f.huntT = 4.f;
@@ -423,7 +423,7 @@ void Tick(float dt) {
     bool dead = il2::At<bool>(st, off_killed) || il2::At<bool>(st, O.psJump);
     hidden = false;
     for (int off : O.psHide) hidden |= il2::At<bool>(st, off);
-    if (g_cfg.god || g_cfg.invisible || g_cfg.freezeEnemies || g_cfg.fly || g_cfg.noclip || g_cfg.speed || g_cfg.timeOn) cheated |= !over;
+    if (God() || Invis() || Frozen() || g_cfg.fly || g_cfg.noclip || Fast() || g_cfg.timeOn || g_autoMask) cheated |= !over;
     if (dead && !wasDead) {
         hp = 0; dayReady = false;
         if (!over) {

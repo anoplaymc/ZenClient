@@ -10,15 +10,15 @@ bool SegRow(const char* id, const char* title, int* v, std::initializer_list<con
     float widest = 0.f;                       // a narrow column gets more rows instead of cut names
     for (const char* o : opts) widest = std::max(widest, TextSize(F_Small, o).x + 6 * S);
     while (per > 1 && (w - pad * 2) / per < widest) { --per; rows = (n + per - 1) / per; }
-    float segH = 32 * S;
+    float segH = RowH(32);
     float titleH = title ? F_Body->FontSize + 8 * S : 0.f;
     float h = pad + titleH + segH * rows + pad;
     ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol()), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     if (title) Text(dl, F_Body, ImVec2(p.x + pad + 2 * S, p.y + pad), C_TEXT, title);
     float sx = p.x + pad, sy = p.y + pad + titleH, sw = w - pad * 2;
-    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + segH * rows), A(RGBA(13, 15, 20)), 8 * S);
+    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + segH * rows), A(Surface(-11, -12, -14)), CardR(-3));
     int cur = *v - base;
     auto rowCount = [&](int r) { return r < rows - 1 ? per : n - per * (rows - 1); };
     ImGui::PushID(id);
@@ -26,7 +26,7 @@ bool SegRow(const char* id, const char* title, int* v, std::initializer_list<con
         int cr = cur / per;
         float cw = sw / rowCount(cr);
         float x = Anim(ImGui::GetID("ind"), (cur % per) * cw / sw, 16.f) * sw, y = Anim(ImGui::GetID("indy"), (float)cr, 16.f) * segH, iw = Anim(ImGui::GetID("indw"), cw / sw, 16.f) * sw;
-        dl->AddRectFilled(ImVec2(sx + x + 3 * S, sy + y + 3 * S), ImVec2(sx + x + iw - 3 * S, sy + y + segH - 3 * S), A(Accent(0.92f)), 6 * S);
+        dl->AddRectFilled(ImVec2(sx + x + 3 * S, sy + y + 3 * S), ImVec2(sx + x + iw - 3 * S, sy + y + segH - 3 * S), A(Accent(0.92f)), CardR(-5));
     }
     bool changed = false;
     int i = 0;
@@ -49,20 +49,20 @@ bool SegRow(const char* id, const char* title, int* v, std::initializer_list<con
     }
     ImGui::PopID();
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-    ImGui::Dummy(ImVec2(w, 6 * S));
+    ImGui::Dummy(ImVec2(w, RowGap()));
     return changed;
 }
 
 bool ChoiceRow(const char* id, const char* title, int* v, const char* const* names, int n);
 bool ColorRow(const char* id, const char* title, float* col) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float w = ImGui::GetContentRegionAvail().x, h = 46 * S, pad = 14 * S;
+    float w = ImGui::GetContentRegionAvail().x, h = RowH(46), pad = 14 * S;
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(id);
     bool click = ImGui::InvisibleButton("##c", ImVec2(w, h));
     float hv = Anim(ImGui::GetID("hv"), ImGui::IsItemHovered() ? 1.f : 0.f, 16.f);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(LerpCol(RGBA(24, 27, 34), RGBA(30, 34, 43), hv)), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol(hv)), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     Text(dl, F_Body, ImVec2(p.x + pad, p.y + (h - F_Body->FontSize) * 0.5f), C_TEXT, title);
     ImVec2 sa(p.x + w - pad - 52 * S, p.y + 10 * S), sb(p.x + w - pad, p.y + h - 10 * S);
     dl->AddRectFilled(sa, sb, A(ImGui::ColorConvertFloat4ToU32(ImVec4(col[0], col[1], col[2], 1))), 7 * S);
@@ -83,14 +83,15 @@ bool ColorRow(const char* id, const char* title, float* col) {
     }
     ImGui::PopStyleVar();
     ImGui::PopID();
-    ImGui::Dummy(ImVec2(0, 2 * S));
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+    ImGui::Dummy(ImVec2(w, RowGap()));
     return changed;
 }
 
 // Colour that is only used while its switch is on (otherwise the standard one is used).
 void OwnColorRow(const char* id, const char* title, bool* on, float* col) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float w = ImGui::GetContentRegionAvail().x, h = 42 * S, pad = 14 * S;
+    float w = ImGui::GetContentRegionAvail().x, h = RowH(42), pad = 14 * S;
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(id);
     if (ImGui::InvisibleButton("##row", ImVec2(w - 110 * S, h))) { *on = !*on; ConfigMarkDirty(); }
@@ -101,8 +102,8 @@ void OwnColorRow(const char* id, const char* title, bool* on, float* col) {
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - 58 * S, p.y));
     if (ImGui::InvisibleButton("##on", ImVec2(58 * S, h))) { *on = !*on; ConfigMarkDirty(); }
     float t = Anim(ImGui::GetID("t"), *on ? 1.f : 0.f, 14.f);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(LerpCol(RGBA(24, 27, 34), RGBA(30, 34, 43), std::max(hv, sv))), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol(std::max(hv, sv))), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     Text(dl, F_Body, ImVec2(p.x + pad, p.y + (h - F_Body->FontSize) * 0.5f), LerpCol(RGBA(196, 200, 210), C_TEXT, t), title);
     ImVec2 sa(p.x + w - 108 * S, p.y + 10 * S), sb(p.x + w - 66 * S, p.y + h - 10 * S);
     dl->AddRectFilled(sa, sb, A(Col3(col, 0.35f + 0.65f * t)), 7 * S);
@@ -126,10 +127,10 @@ void OwnColorRow(const char* id, const char* title, bool* on, float* col) {
 
 bool TextRow(const char* id, const char* title, std::string* s, const char* hint) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float w = ImGui::GetContentRegionAvail().x, h = 50 * S, pad = 14 * S;
+    float w = ImGui::GetContentRegionAvail().x, h = RowH(50), pad = 14 * S;
     ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(RGBA(24, 27, 34)), 11 * S);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(RGBA(255, 255, 255, 0.05f)), 11 * S);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), A(CardCol()), CardR());
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), A(Edge()), CardR());
     Text(dl, F_Body, ImVec2(p.x + pad, p.y + (h - F_Body->FontSize) * 0.5f), C_TEXT, title);
     char buf[256];
     snprintf(buf, sizeof buf, "%s", s->c_str());
@@ -147,7 +148,7 @@ bool TextRow(const char* id, const char* title, std::string* s, const char* hint
     ImGui::PopID();
     if (changed) { *s = buf; ConfigMarkDirty(); }
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-    ImGui::Dummy(ImVec2(w, 6 * S));
+    ImGui::Dummy(ImVec2(w, RowGap()));
     return changed;
 }
 
@@ -399,7 +400,7 @@ void TabInterface() {
         auto ruleRow = [&](const std::string& key, const std::string& name, const std::string& what, bool page) {
             ImVec2 rp = ImGui::GetCursorScreenPos();
             float rh = 50 * S;
-            dl->AddRectFilled(rp, ImVec2(rp.x + w, rp.y + rh), A(RGBA(24, 27, 34)), 11 * S);
+            dl->AddRectFilled(rp, ImVec2(rp.x + w, rp.y + rh), A(CardCol()), CardR());
             dl->PushClipRect(rp, ImVec2(rp.x + w - 110 * S, rp.y + rh), true);
             Text(dl, F_Semi, ImVec2(rp.x + 14 * S, rp.y + 7 * S), C_TEXT, name.c_str());
             Text(dl, F_Small, ImVec2(rp.x + 14 * S, rp.y + 27 * S), C_DIM, what.c_str());
@@ -1258,11 +1259,13 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float sa = g_alpha; g_alpha = uiAlpha;
+        const bool glass = Glass(g_cfg.blurCui);
+        if (glass) BlurCapture(dl);
         dl->AddRectFilled(ImVec2(0, 0), disp, A(RGBA(0, 0, 0, g_cfg.cuiPopupDim * e)));
         if (ImGui::InvisibleButton("##outside", disp) && live && g_cfg.cuiPopupOutside) onClose();
         g_alpha = uiAlpha * alpha;
         CuiShadow(dl, a, b, R, 24 * S, 0.8f);
-        dl->AddRectFilled(a, b, A(PanelCol(std::max(0.96f, g_cfg.cuiPanelAlpha), 0.035f)), R, rf);
+        Panel(dl, a, b, PanelCol(std::max(0.96f, g_cfg.cuiPanelAlpha), 0.035f), R, glass, rf);
         dl->AddRectFilledMultiColor(ImVec2(a.x + R, a.y), ImVec2(b.x - R, a.y + 2 * S), A(Accent(0.f)), A(Accent(0.9f)), A(Accent(0.9f)), A(Accent(0.f)));
         CuiBorder(dl, a, b, RGBA(255, 255, 255, 0.08f), 0, 0.f, R, 1.f, rf);
         if (P.mode == 2) dl->AddRectFilled(ImVec2((a.x + b.x) * 0.5f - 22 * S, a.y + 8 * S), ImVec2((a.x + b.x) * 0.5f + 22 * S, a.y + 12 * S), A(RGBA(255, 255, 255, 0.2f)), 2 * S);
@@ -1326,7 +1329,7 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
             y += shown;
             if (listH > listAvail + 1.f) {  // hint that the list scrolls
                 float fh = 30 * K;
-                ImU32 bgc = PanelCol(1.f, 0.035f), bg0 = PanelCol(0.f, 0.035f);
+                ImU32 bgc = PanelCol(Glass(g_cfg.blurCui) ? g_cfg.blurTint * 0.6f : 1.f, 0.035f), bg0 = PanelCol(0.f, 0.035f);
                 dl->AddRectFilledMultiColor(ImVec2(o.x + pad, y - fh), ImVec2(o.x + pad + w, y), A(bg0), A(bg0), A(bgc), A(bgc));
             }
         } else if (P.view.pinned.empty()) {
@@ -1466,6 +1469,9 @@ void DrawCustomUi(ImVec2 disp) {
     float bottomY = std::min(disp.y - 20 * S, (c.cuiLayout == 3 ? disp.y - cardM - 54 * S : disp.y - 70 * S) + offY + riseY);
 
     // ---- backdrop
+    const bool glass = Glass(c.blurCui && (c.cuiBg == 2 || c.blurBack));
+    if (glass) BlurCapture(dl);
+    if (glass && c.blurBack) BlurRect(dl, ImVec2(0, 0), disp, 0.f, g_alpha);
     dl->AddRectFilled(ImVec2(0, 0), disp, A(RGBA(5, 6, 8, c.cuiDim)));
     Vignette(dl, disp, c.cuiVignette);
     ImU32 solid = PanelCol(c.cuiPanelAlpha), clear = PanelCol(0.f);
@@ -1476,7 +1482,7 @@ void DrawCustomUi(ImVec2 disp) {
             CuiShadow(dl, ca, cb, R, 26 * S, 0.8f);
             float al = c.cuiBg == 2 ? c.cuiPanelAlpha * 0.6f : c.cuiPanelAlpha;
             if (c.cuiBg == 4) AngleGradient(dl, ca, cb, A(solid), A(Col3(c.cuiPanelCol2, al)), c.cuiGradAngle, c.cuiGradMid, R);
-            else dl->AddRectFilled(ca, cb, A(PanelCol(al, c.cuiBg == 2 ? 0.08f : 0.f)), R);
+            else Panel(dl, ca, cb, PanelCol(al, c.cuiBg == 2 ? 0.08f : 0.f), R, glass && c.cuiBg == 2);
             ImVec2 ia(ca.x + R * 0.3f, ca.y + R * 0.3f), ib(cb.x - R * 0.3f, cb.y - R * 0.3f);
             if (c.cuiBg == 5) Aurora(dl, ia, ib, al, true);
             PanelPattern(dl, ia, ib);
@@ -1516,7 +1522,7 @@ void DrawCustomUi(ImVec2 disp) {
             if (c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.07f)));
             break;
         case 2:
-            dl->AddRectFilled(ImVec2(sx0, 0), ImVec2(sx1, disp.y), A(PanelCol(c.cuiPanelAlpha * 0.55f, 0.08f)));
+            Panel(dl, ImVec2(sx0, 0), ImVec2(sx1, disp.y), PanelCol(c.cuiPanelAlpha * 0.55f, 0.08f), 0.f, glass);
             dl->AddRectFilledMultiColor(ImVec2(sx0, 0), ImVec2(sx1, disp.y * 0.4f), A(RGBA(255, 255, 255, 0.04f)), A(RGBA(255, 255, 255, 0.04f)), A(RGBA(255, 255, 255, 0.f)), A(RGBA(255, 255, 255, 0.f)));
             if (c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(RGBA(255, 255, 255, 0.14f)));
             if (c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.14f)));
