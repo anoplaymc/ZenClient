@@ -1,12 +1,15 @@
-// ZenClient Launcher: a small GUI (Dear ImGui + D3D11) that starts Granny Legacy either with ZenClient
-// (ZenClient\ZenClient.dll is loaded into the game) or as the vanilla game.
-// Works on Windows and under Steam Proton. Command line: --zen / --vanilla start immediately without the GUI.
+// ZenClient Launcher: a small GUI (Dear ImGui + D3D11) that starts Granny Legacy with ZenClient
+// (ZenClient\ZenClient.dll is loaded into the game) and installs updates from the chosen channel.
+// Works on Windows and under Steam Proton. Command line: --zen starts immediately without the GUI, --vanilla does the
+// same without ZenClient.
 #include "update.hpp"
 #include "../src/version.hpp"
+#include "../src/blur.hpp"
 #include <windows.h>
 #include <d3d11.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <string>
 #include <atomic>
 #include <thread>
@@ -64,7 +67,6 @@ void LoadAccent() {
 // ------------------------------------------------------------------ game launching (worker thread)
 enum class St { Idle, Starting, Injecting, Running, Error };
 std::atomic<St> g_state{St::Idle};
-std::atomic<bool> g_withZen{true};
 std::mutex g_msgMtx;
 std::string g_msg;
 HANDLE g_proc = nullptr;
@@ -180,7 +182,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 // ------------------------------------------------------------------ UI helpers
-ImFont *F_Body, *F_Semi, *F_Small, *F_Title, *F_Huge;
+ImFont *F_Item, *F_Body, *F_Semi, *F_Small, *F_Title, *F_Huge;
 float g_dt = 1 / 60.f, g_time = 0;
 inline ImU32 RGBA(int r, int g, int b, float a = 1.f) { return IM_COL32(r, g, b, (int)(std::clamp(a, 0.f, 1.f) * 255.f)); }
 inline ImU32 Accent(float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(g_accent[0], g_accent[1], g_accent[2], a)); }
@@ -202,7 +204,7 @@ float Approach(float cur, float target, float speed) {
 inline float EaseOut(float t) { return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
 ImGuiStorage g_animStore;
 float Anim(ImGuiID id, float target, float speed = 14.f) {
-    float* v = g_animStore.GetFloatRef(id, target);
+    float* v = g_animStore.GetFloatRef(id, target);           // the first value is the target itself
     *v = Approach(*v, target, speed);
     return *v;
 }
@@ -231,10 +233,17 @@ void Download(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     dl->AddLine(ImVec2(c.x - r * 0.8f, c.y + r), ImVec2(c.x + r * 0.8f, c.y + r), col, 2.f);
 }
 
-// Big launch button. Returns true when clicked.
-bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, bool primary, bool enabled) {
+// Frosted panel over whatever has been drawn so far (BlurCapture must have been called on this list).
+void GlassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float R, float density) {
+    BlurRect(dl, a, b, R, g_alpha);
+    dl->AddRectFilled(a, b, Fade(RGBA(15, 17, 22, BlurReady() ? density : 0.94f), g_alpha), R);
+    dl->AddRect(a, b, Fade(RGBA(255, 255, 255, 0.09f), g_alpha), R);
+}
+
+// The main button. Returns true when clicked.
+bool BigButton(const char* id, const char* title, const char* sub, ImVec2 p, ImVec2 size, bool update, bool enabled) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(p);
     ImGui::PushID(id);
     bool pressed = ImGui::InvisibleButton("##b", size) && enabled;
     bool hov = ImGui::IsItemHovered() && enabled;
@@ -242,31 +251,35 @@ bool BigButton(const char* id, const char* title, const char* sub, ImVec2 size, 
     float pr = Anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
     float en = Anim(ImGui::GetID("e"), enabled ? 1.f : 0.f, 10.f);
     ImGui::PopID();
-    float sh = pr * 2.f;
+    float sh = pr * 2.f, R = 16.f, al = g_alpha * (0.45f + 0.55f * en);
     ImVec2 a(p.x + sh, p.y + sh), b(p.x + size.x - sh, p.y + size.y - sh);
-    float R = 14.f;
-    bool update = !strcmp(id, "upd");
-    float al = g_alpha * (0.45f + 0.55f * en);
-    if (primary) {
-        for (int i = 3; i >= 1; --i)
-            dl->AddRectFilled(ImVec2(a.x - i * 4.f * ht, a.y - i * 4.f * ht + 4), ImVec2(b.x + i * 4.f * ht, b.y + i * 4.f * ht + 4), Fade(Accent(0.08f), al), R + i * 4.f);
-        dl->AddRectFilled(a, b, Fade(AccentMix(0.08f * ht), al), R);
-        dl->AddRectFilled(ImVec2(a.x + 2, a.y + 1), ImVec2(b.x - 2, (a.y + b.y) * 0.5f), Fade(RGBA(255, 255, 255, 0.08f + 0.05f * ht), al), R, ImDrawFlags_RoundCornersTop);
-        ImU32 tc = OnAccent();
-        ImVec2 ic(a.x + 34, (a.y + b.y) * 0.5f);
-        dl->AddCircleFilled(ic, 17, Fade(RGBA(0, 0, 0, 0.14f), al), 32);
-        if (update) Download(dl, ic, 7, Fade(tc, al)); else Play(dl, ImVec2(ic.x + 1 + ht * 2, ic.y), 7, Fade(tc, al));
-        dl->AddText(F_Title, F_Title->FontSize, ImVec2(a.x + 64, a.y + 15), Fade(tc, al), title);
-        dl->AddText(F_Small, F_Small->FontSize, ImVec2(a.x + 64, a.y + 43), Fade(tc, al * 0.75f), sub);
-    } else {
-        dl->AddRectFilled(a, b, Fade(Lerp(RGBA(24, 27, 34), RGBA(32, 36, 45), ht), al), R);
-        dl->AddRect(a, b, Fade(Lerp(RGBA(255, 255, 255, 0.07f), Accent(0.55f), ht), al), R, 0, 1.2f);
-        ImVec2 ic(a.x + 34, (a.y + b.y) * 0.5f);
-        dl->AddCircle(ic, 16, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al), 32, 1.6f);
-        if (update) Download(dl, ic, 6, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al)); else Play(dl, ImVec2(ic.x + 1, ic.y), 6, Fade(Lerp(RGBA(140, 146, 158), Accent(), ht), al));
-        dl->AddText(F_Semi, F_Semi->FontSize, ImVec2(a.x + 64, a.y + 15), Fade(RGBA(236, 238, 242), al), title);
-        dl->AddText(F_Small, F_Small->FontSize, ImVec2(a.x + 64, a.y + 37), Fade(RGBA(140, 146, 158), al), sub);
+    for (int i = 5; i >= 1; --i) {
+        float g = i * (2.f + 2.5f * ht);
+        dl->AddRectFilled(ImVec2(a.x - g, a.y - g + 4), ImVec2(b.x + g, b.y + g + 4), Fade(Accent(0.035f + 0.03f * ht), al * en), R + g);
     }
+    dl->AddRectFilled(a, b, Fade(AccentMix(0.10f * ht), al), R);
+    dl->AddRectFilled(ImVec2(a.x + 2, a.y + 1), ImVec2(b.x - 2, (a.y + b.y) * 0.5f), Fade(RGBA(255, 255, 255, 0.09f + 0.05f * ht), al), R, ImDrawFlags_RoundCornersTop);
+    ImU32 tc = OnAccent();
+    ImVec2 ic(a.x + 40, (a.y + b.y) * 0.5f);
+    dl->AddCircleFilled(ic, 20, Fade(RGBA(0, 0, 0, 0.14f), al), 32);
+    if (update) Download(dl, ic, 8, Fade(tc, al)); else Play(dl, ImVec2(ic.x + 1 + ht * 2, ic.y), 8, Fade(tc, al));
+    dl->AddText(F_Title, F_Title->FontSize, ImVec2(a.x + 74, a.y + 15), Fade(tc, al), title);
+    dl->AddText(F_Small, F_Small->FontSize, ImVec2(a.x + 74, a.y + 44), Fade(tc, al * 0.75f), sub);
+    return pressed;
+}
+
+// Quiet button with a text in the middle.
+bool SmallButton(const char* id, const char* title, ImVec2 p, ImVec2 size, bool enabled) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(p);
+    bool pressed = ImGui::InvisibleButton(id, size) && enabled;
+    float ht = Anim(ImGui::GetID(id), ImGui::IsItemHovered() && enabled ? 1.f : 0.f, 14.f), al = g_alpha * (enabled ? 1.f : 0.45f);
+    ImVec2 b(p.x + size.x, p.y + size.y), ts = TS(F_Item, title);
+    dl->AddRectFilled(p, b, Fade(Accent(0.16f + 0.14f * ht), al), 11);
+    dl->AddRect(p, b, Fade(Accent(0.45f + 0.35f * ht), al), 11, 0, 1.2f);
+    float x = p.x + (size.x - ts.x - 22) * 0.5f;
+    Download(dl, ImVec2(x + 6, p.y + size.y * 0.5f), 6, Fade(RGBA(240, 242, 246), al));
+    dl->AddText(F_Item, F_Item->FontSize, ImVec2(x + 22, p.y + (size.y - ts.y) * 0.5f), Fade(RGBA(240, 242, 246), al), title);
     return pressed;
 }
 
@@ -301,25 +314,125 @@ std::string UpdateProgress(const upd::Info& u) {
 }
 
 // ------------------------------------------------------------------ main UI
-float g_intro = 0.f, g_statusAnim = 0.f, g_hideTimer = -1.f;
-bool g_exeOk = false, g_dllOk = false, g_fontsOk = false, g_wine = false;
+float g_intro = 0.f, g_statusAnim = 0.f, g_hideTimer = -1.f, g_checkFrom = 0.f;
+bool g_exeOk = false, g_dllOk = false, g_fontsOk = false, g_wine = false, g_openList = false;
+std::string g_notes;            // what is new in the installed version (update.json next to the launcher)
+
+void LoadNotes() {
+    std::string text, v, m;
+    if (FILE* f = _wfopen((g_dir + L"update.json").c_str(), L"rb")) {
+        char b[4096];
+        size_t n;
+        while (text.size() < 65536 && (n = fread(b, 1, sizeof b, f)) > 0) text.append(b, n);
+        fclose(f);
+    }
+    if (!upd::ParseManifest(text, v, m, g_notes, nullptr) || upd::VersionCompare(v, upd::Get().current) != 0) g_notes.clear();
+}
+void StartGame() { g_state = St::Starting; std::thread([] { Launch(true); }).detach(); }
+void PickChannel(int ch) { if (upd::SetChannel(ch)) g_checkFrom = g_time; }
+void OpenFolder(const std::wstring& path) { ShellExecuteW(g_hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+
+const char* const kChannelName[] = {"Стабильный", "Бета-тест"};
+const char* const kChannelText[] = {"Проверенные версии", "Ранний доступ, обновления обязательны"};
+ImU32 ChannelColor(int ch) { return ch == upd::Beta ? RGBA(255, 176, 66) : RGBA(52, 211, 120); }
+
+// One line of the list. dot: colour of the channel, 0 = an action.
+bool ListItem(const char* id, const char* title, const char* text, ImU32 dot, bool selected, bool enabled) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, text ? 46.f : 31.f);
+    bool pressed = ImGui::InvisibleButton(id, size) && enabled;
+    float ht = Anim(ImGui::GetID(id), ImGui::IsItemHovered() && enabled ? 1.f : 0.f, 18.f), al = g_alpha * (enabled ? 1.f : 0.4f);
+    ImVec2 b(p.x + size.x, p.y + size.y);
+    if (selected) dl->AddRectFilled(p, b, Fade(Accent(0.14f), al), 9);
+    if (ht > 0.01f) dl->AddRectFilled(p, b, Fade(RGBA(255, 255, 255, 0.07f * ht), al), 9);
+    float cy = text ? p.y + 16 : p.y + size.y * 0.5f;
+    if (dot) dl->AddCircleFilled(ImVec2(p.x + 16, cy), 4.f, Fade(dot, al), 16);
+    else dl->AddCircle(ImVec2(p.x + 16, cy), 3.f, Fade(Lerp(RGBA(120, 126, 138), Accent(), ht), al), 12, 1.4f);
+    dl->AddText(F_Item, F_Item->FontSize, ImVec2(p.x + 32, cy - F_Item->FontSize * 0.5f), Fade(RGBA(236, 238, 242), al), title);
+    if (text) dl->AddText(F_Small, F_Small->FontSize, ImVec2(p.x + 32, p.y + 26), Fade(RGBA(150, 156, 168), al), text);
+    if (selected) Check(dl, ImVec2(b.x - 18, p.y + size.y * 0.5f), 6, Fade(Accent(), al));
+    return pressed;
+}
+
+// The list above the start button: channel of the updates and actions, in groups. Opens upwards.
+void OptionsList(ImVec2 p, ImVec2 size, const upd::Info& u, bool locked) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(p);
+    bool was = ImGui::IsPopupOpen("##list");
+    if (ImGui::InvisibleButton("##listbtn", size)) g_openList = true;
+    float ht = Anim(ImGui::GetID("##listbtn"), ImGui::IsItemHovered() || was ? 1.f : 0.f), open = Anim(ImGui::GetID("##listopen"), was ? 1.f : 0.f, 18.f);
+    ImVec2 b(p.x + size.x, p.y + size.y);
+    GlassPanel(dl, p, b, 13, 0.55f);
+    if (ht > 0.01f) { dl->AddRectFilled(p, b, Fade(RGBA(255, 255, 255, 0.05f * ht), g_alpha), 13); dl->AddRect(p, b, Fade(Accent(0.55f * ht), g_alpha), 13, 0, 1.2f); }
+    dl->AddCircleFilled(ImVec2(p.x + 20, p.y + size.y * 0.5f), 4.5f, Fade(ChannelColor(u.channel), g_alpha), 16);
+    Tx(dl, F_Small, ImVec2(p.x + 36, p.y + 8), RGBA(130, 136, 148), "Канал обновлений");
+    Tx(dl, F_Item, ImVec2(p.x + 36, p.y + 24), RGBA(236, 238, 242), kChannelName[u.channel]);
+    float d = 1.f - 2.f * open;                   // the arrow turns over
+    ImVec2 c(b.x - 22, p.y + size.y * 0.5f);
+    dl->PathLineTo(ImVec2(c.x - 5, c.y + 2.5f * d)); dl->PathLineTo(ImVec2(c.x, c.y - 2.5f * d)); dl->PathLineTo(ImVec2(c.x + 5, c.y + 2.5f * d));
+    dl->PathStroke(Fade(RGBA(200, 205, 214), g_alpha), 0, 1.8f);
+
+    if (g_openList) { g_openList = false; ImGui::OpenPopup("##list"); }
+    static float shown = 0.f;
+    if (!ImGui::IsPopupOpen("##list")) { shown = 0.f; return; }
+    shown = Approach(shown, 1.f, 16.f);
+    float e = EaseOut(shown), keep = g_alpha;
+    ImGui::SetNextWindowPos(ImVec2(p.x, p.y - 8 + (1 - e) * 10), ImGuiCond_Always, ImVec2(0, 1));
+    ImGui::SetNextWindowSize(ImVec2(size.x, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0, 0, 0, 0));
+    if (ImGui::BeginPopup("##list", ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
+        g_alpha = keep * e;
+        ImDrawList* pl = ImGui::GetWindowDrawList();
+        ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+        BlurCapture(pl);
+        GlassPanel(pl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y), 15, 0.66f);
+        auto group = [&](const char* name, bool first) {
+            ImVec2 g = ImGui::GetCursorScreenPos();
+            float top = first ? 4.f : 10.f;
+            if (!first) pl->AddLine(ImVec2(g.x + 8, g.y + 4), ImVec2(wp.x + ws.x - 16, g.y + 4), Fade(RGBA(255, 255, 255, 0.07f), g_alpha));
+            pl->AddText(F_Small, F_Small->FontSize, ImVec2(g.x + 10, g.y + top), Fade(RGBA(130, 136, 148), g_alpha), name);
+            ImGui::Dummy(ImVec2(1, top + 18));
+        };
+        group("КАНАЛ ОБНОВЛЕНИЙ", true);
+        for (int i = 0; i < 2; ++i) {
+            ImGui::PushID(i);
+            if (ListItem("##ch", kChannelName[i], kChannelText[i], ChannelColor(i), u.channel == i, !locked) && u.channel != i) { PickChannel(i); ImGui::CloseCurrentPopup(); }
+            ImGui::PopID();
+        }
+        group("ОБНОВЛЕНИЯ", false);
+        if (ListItem("##chk", u.state == upd::State::Checking ? "Проверяю…" : "Проверить сейчас", nullptr, 0, false, !locked && u.state != upd::State::Checking)) { PickChannel(u.channel); ImGui::CloseCurrentPopup(); }
+        group("ПАПКИ", false);
+        if (ListItem("##f1", "Папка игры", nullptr, 0, false, true)) { OpenFolder(g_dir); ImGui::CloseCurrentPopup(); }
+        if (ListItem("##f2", "Конфиги и темы ZenClient", nullptr, 0, false, Exists(g_dir + L"ZenClient"))) { OpenFolder(g_dir + L"ZenClient"); ImGui::CloseCurrentPopup(); }
+        g_alpha = keep;
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+}
 
 void DrawUi() {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     ImVec2 disp = ImGui::GetIO().DisplaySize;
     g_intro = Approach(g_intro, 1.f, 5.f);
     float e = EaseOut(g_intro);
-    // background + slowly drifting accent glows
-    bg->AddRectFilled(ImVec2(0, 0), disp, RGBA(9, 10, 13));
-    for (int i = 0; i < 3; ++i) {
-        float t = g_time * (0.12f + i * 0.05f) + i * 2.1f;
-        ImVec2 c(disp.x * (0.70f + 0.18f * std::sin(t)), disp.y * (0.45f + 0.30f * std::cos(t * 1.3f)));
-        float r = 260.f - i * 50.f;
-        for (int k = 28; k >= 1; --k) bg->AddCircleFilled(c, r * k / 28.f, Accent(0.0042f * e), 96);
+    const upd::Info u = upd::Get();
+    // ---- background: soft lights that slowly move, seen through the glass panels
+    bg->AddRectFilled(ImVec2(0, 0), disp, RGBA(8, 9, 12));
+    const ImVec4 ac(g_accent[0], g_accent[1], g_accent[2], 1);
+    auto light = [&](ImVec2 c, float r, ImVec4 col, float k) {
+        for (int i = 30; i >= 1; --i) { col.w = k * e; bg->AddCircleFilled(c, r * i / 30.f, ImGui::ColorConvertFloat4ToU32(col), 96); }
+    };
+    light(ImVec2(disp.x * (0.78f + 0.07f * std::sin(g_time * 0.21f)), disp.y * (0.30f + 0.12f * std::cos(g_time * 0.27f))), 300, ac, 0.013f);
+    light(ImVec2(disp.x * (0.22f + 0.08f * std::cos(g_time * 0.17f)), disp.y * (0.86f + 0.08f * std::sin(g_time * 0.23f))), 280, ImVec4(ac.x * 0.45f + 0.10f, ac.y * 0.35f + 0.10f, ac.z * 0.5f + 0.45f, 1), 0.012f);
+    for (int i = 0; i < 9; ++i) {                 // small sparks
+        float t = std::fmod(g_time * (0.018f + 0.004f * (i % 4)) + i * 0.37f, 1.f), x = disp.x * std::fmod(0.13f + i * 0.271f, 1.f) + 18 * std::sin(g_time * 0.4f + i);
+        bg->AddCircleFilled(ImVec2(x, disp.y * (1.05f - 1.1f * t)), 1.4f + (i % 3) * 0.7f, Accent(0.35f * e * std::sin(t * IM_PI)), 12);
     }
-    bg->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(disp.x * 0.62f, disp.y), RGBA(9, 10, 13, 0.95f), RGBA(9, 10, 13, 0.0f), RGBA(9, 10, 13, 0.0f), RGBA(9, 10, 13, 0.95f));
-    bg->AddRect(ImVec2(0, 0), disp, RGBA(255, 255, 255, 0.07f));
-    bg->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(disp.x * 0.5f, 2), Accent(0.0f), Accent(0.9f), Accent(0.9f), Accent(0.0f));
+    bg->AddRect(ImVec2(0, 0), disp, RGBA(255, 255, 255, 0.08f));
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(disp);
@@ -327,116 +440,100 @@ void DrawUi() {
     ImGui::Begin("##launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     g_alpha = e;
+    const float M = 36, colW = 312, rx = disp.x - M - colW + (1 - e) * 24, lx = M - (1 - e) * 24;
 
     // ---- title bar
-    const upd::Info u = upd::Get();
-    ImVec2 lp(22, 15);
-    dl->AddRectFilled(lp, ImVec2(lp.x + 124, lp.y + 26), Fade(RGBA(4, 5, 7), e), 13);
-    dl->AddRect(lp, ImVec2(lp.x + 124, lp.y + 26), Fade(RGBA(255, 255, 255, 0.09f), e), 13);
-    float pulse = 0.5f + 0.5f * std::sin(g_time * 3.f);
-    dl->AddCircleFilled(ImVec2(lp.x + 15, lp.y + 13), 4.f + 3.f * pulse, Fade(RGBA(52, 211, 120, 0.2f), e), 20);
-    dl->AddCircleFilled(ImVec2(lp.x + 15, lp.y + 13), 4.f, Fade(RGBA(52, 211, 120), e), 20);
-    Tx(dl, F_Semi, ImVec2(lp.x + 27, lp.y + 4), RGBA(236, 238, 242), "ZenClient");
-    Tx(dl, F_Small, ImVec2(lp.x + 140, lp.y + 6), RGBA(110, 116, 128), ("Launcher  ·  v" + u.current + (u.found ? "" : u.state == upd::State::Checking ? "  ·  проверяю обновления…" : u.state == upd::State::Latest ? "  ·  последняя версия" : "  ·  " + u.error)).c_str());
+    const std::string head = u.state == upd::State::Checking ? "Проверяю обновления…" : u.back ? "Доступна стабильная версия" : u.found ? "Есть обновление " + u.version : u.state == upd::State::Latest ? "Последняя версия" : u.error;
+    dl->AddCircleFilled(ImVec2(M + 5, 27), 4.f + 3.f * (0.5f + 0.5f * std::sin(g_time * 3.f)), Fade(ChannelColor(u.channel), e * 0.2f), 20);
+    dl->AddCircleFilled(ImVec2(M + 5, 27), 4.f, Fade(ChannelColor(u.channel), e), 20);
+    Tx(dl, F_Small, ImVec2(M + 20, 19), RGBA(150, 156, 168), head.c_str());
     if (TitleButton("##min", ImVec2(disp.x - 96, 12), ImVec2(38, 30), false)) ShowWindow(g_hwnd, SW_MINIMIZE);
     if (TitleButton("##close", ImVec2(disp.x - 52, 12), ImVec2(38, 30), true)) PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
 
-    // ---- left: title + launch buttons
-    float x0 = 48 + (1 - e) * -24, y0 = 104;
-    Tx(dl, F_Small, ImVec2(x0, y0), Accent(), "G R A N N Y   L E G A C Y");
-    Tx(dl, F_Huge, ImVec2(x0 - 2, y0 + 20), RGBA(240, 242, 246), "Готовы");
-    Tx(dl, F_Huge, ImVec2(x0 - 2, y0 + 76), RGBA(240, 242, 246), "к побегу?");
-    Tx(dl, F_Body, ImVec2(x0, y0 + 146), RGBA(140, 146, 158), "Запустите игру с мод-меню ZenClient");
-    Tx(dl, F_Body, ImVec2(x0, y0 + 168), RGBA(140, 146, 158), "или оригинальную версию без изменений.");
+    // ---- name, version, channel
+    Tx(dl, F_Small, ImVec2(lx, 84), Accent(), "G R A N N Y   L E G A C Y");
+    Tx(dl, F_Huge, ImVec2(lx - 2, 102), RGBA(240, 242, 246), "Zen");
+    Tx(dl, F_Huge, ImVec2(lx - 2 + TS(F_Huge, "Zen").x, 102), Accent(), "Client");
+    float px = lx;
+    auto pill = [&](const std::string& s, ImU32 c) {
+        ImVec2 ts = TS(F_Small, s.c_str());
+        dl->AddRectFilled(ImVec2(px, 172), ImVec2(px + ts.x + 22, 196), Fade(Fade(c, 0.13f), e), 12);
+        dl->AddRect(ImVec2(px, 172), ImVec2(px + ts.x + 22, 196), Fade(Fade(c, 0.32f), e), 12);
+        Tx(dl, F_Small, ImVec2(px + 11, 184 - ts.y * 0.5f), c, s.c_str());
+        px += ts.x + 30;
+    };
+    pill("Версия " + u.current, RGBA(200, 205, 214));
+    pill(kChannelName[u.channel], ChannelColor(u.channel));
+    pill(g_wine ? "Proton / Wine" : "Windows", RGBA(140, 146, 158));
 
+    // ---- what may be pressed
     St st = g_state.load();
     bool busy = st == St::Starting || st == St::Injecting || st == St::Running;
     bool updating = u.state == upd::State::Downloading || u.state == upd::State::Installing || u.state == upd::State::Restart;
-    bool wait = u.state == upd::State::Checking && g_time < 6.f;     // a required update must be known before the start
-    ImGui::SetCursorScreenPos(ImVec2(x0, y0 + 214));
+    bool wait = u.state == upd::State::Checking && g_time - g_checkFrom < 6.f;     // a required update must be known before the start
+
+    BlurCapture(dl);
+    // ---- left: news
+    const ImVec2 ca(lx, 222), cb(lx + disp.x - 3 * M - colW, disp.y - M);
+    GlassPanel(dl, ca, cb, 18, 0.50f);
+    const float tw = cb.x - ca.x - 44;
+    std::string title = u.back ? "СТАБИЛЬНАЯ ВЕРСИЯ " + u.version : u.found ? (u.required ? "ОБЯЗАТЕЛЬНОЕ ОБНОВЛЕНИЕ " : "ДОСТУПНО ОБНОВЛЕНИЕ ") + u.version : "ЧТО НОВОГО В " + u.current;
+    std::string text = u.back ? "Сейчас установлена версия из бета-канала. Можно вернуться на стабильную: настройки, конфиги и темы сохранятся." : u.found ? u.notes : g_notes;
+    if (text.empty()) text = u.found ? "Новая версия ZenClient." : "Мод-меню открывается в игре на правый Shift.\nКаждый раздел, цвет и кнопка настраиваются во вкладке «Тема».";
+    Tx(dl, F_Small, ImVec2(ca.x + 22, ca.y + 20), u.found ? Accent() : RGBA(130, 136, 148), title.c_str());
+    const bool offer = u.found && !u.required;
+    const float bottom = cb.y - (offer ? 112.f : 58.f);
+    dl->PushClipRect(ImVec2(ca.x + 22, ca.y + 46), ImVec2(cb.x - 22, bottom), true);
+    ImVec2 need = F_Body->CalcTextSizeA(F_Body->FontSize, FLT_MAX, tw, text.c_str());
+    ImFont* nf = need.y > bottom - ca.y - 46 ? F_Small : F_Body;
+    dl->AddText(nf, nf->FontSize, ImVec2(ca.x + 22, ca.y + 46), Fade(RGBA(214, 218, 226), e), text.c_str(), nullptr, tw);
+    dl->PopClipRect();
+    if (offer && SmallButton("##upd", (u.back ? "Вернуться на " + u.version : "Обновить до " + u.version).c_str(), ImVec2(ca.x + 22, cb.y - 100), ImVec2(tw, 40), !busy && !updating)) upd::Install();
+    // files the start needs
+    dl->AddLine(ImVec2(ca.x + 22, cb.y - 46), ImVec2(cb.x - 22, cb.y - 46), Fade(RGBA(255, 255, 255, 0.07f), e));
+    float fx = ca.x + 22;
+    auto file = [&](const char* label, bool ok) {
+        ImVec2 c(fx + 6, cb.y - 23);
+        if (ok) Check(dl, c, 5.5f, Fade(Accent(), e)); else Cross(dl, c, 4, Fade(RGBA(255, 104, 116), e), 1.6f);
+        Tx(dl, F_Small, ImVec2(fx + 20, cb.y - 30), ok ? RGBA(150, 156, 168) : RGBA(255, 140, 150), label);
+        fx += TS(F_Small, label).x + 44;
+    };
+    file("Granny Legacy.exe", g_exeOk);
+    file("ZenClient.dll", g_dllOk);
+
+    // ---- right, at the bottom: the list and the start button
+    const float playH = 76, playY = disp.y - M - playH, listH = 50, listY = playY - 12 - listH;
+    OptionsList(ImVec2(rx, listY), ImVec2(colW, listH), u, busy || updating);
     if (u.required) {
         // takes the place of the start button until the update is installed
-        if (BigButton("upd", ("Обновить до " + u.version).c_str(), "Обязательное обновление ZenClient", ImVec2(390, 72), true, !busy && !updating)) upd::Install();
-    } else if (BigButton("zen", "Запустить ZenClient", wait ? "Проверяю обновления…" : "Мод-меню · Правый Shift в игре", ImVec2(390, 72), true, !busy && !updating && !wait && g_exeOk && g_dllOk)) {
-        g_withZen = true; g_state = St::Starting;
-        std::thread([] { Launch(true); }).detach();
-    }
-    ImGui::SetCursorScreenPos(ImVec2(x0, y0 + 302));
-    if (BigButton("van", "Ванильная игра", "Оригинальная Granny Legacy без мода", ImVec2(390, 62), false, !busy && !updating && g_exeOk)) {
-        g_withZen = false; g_state = St::Starting;
-        std::thread([] { Launch(false); }).detach();
-    }
+        if (BigButton("upd", ("Обновить до " + u.version).c_str(), u.channel == upd::Beta ? "Обновления бета-канала обязательны" : "Без него игра не запустится", ImVec2(rx, playY), ImVec2(colW, playH), true, !busy && !updating)) upd::Install();
+    } else if (BigButton("zen", "Играть", !g_exeOk ? "Нет Granny Legacy.exe" : !g_dllOk ? "Нет ZenClient.dll" : wait ? "Проверяю обновления…" : "Правый Shift — меню в игре", ImVec2(rx, playY), ImVec2(colW, playH), false, !busy && !updating && !wait && g_exeOk && g_dllOk)) StartGame();
 
-    // ---- status line under the buttons
+    // ---- status above the list
     bool updFailed = u.found && u.state == upd::State::Failed && !busy;
-    bool showStatus = st != St::Idle || updFailed || updating;
-    g_statusAnim = Approach(g_statusAnim, showStatus ? 1.f : 0.f, 10.f);
+    g_statusAnim = Approach(g_statusAnim, st != St::Idle || updFailed || updating ? 1.f : 0.f, 10.f);
     if (g_statusAnim > 0.01f) {
-        float sa = g_alpha; g_alpha = e * g_statusAnim;
-        ImVec2 sp(x0, y0 + 384 + (1 - g_statusAnim) * 8);
         std::string msg = updFailed ? u.error : updating ? UpdateProgress(u) : GetMsg();
         if (updFailed) st = St::Error;
         if (updating) st = St::Starting;
-        ImU32 col = st == St::Error ? RGBA(255, 104, 116) : st == St::Running ? Accent() : RGBA(200, 205, 214);
+        g_alpha = e * g_statusAnim;
+        ImU32 col = st == St::Error ? RGBA(255, 104, 116) : st == St::Running ? Accent() : RGBA(214, 218, 226);
+        ImVec2 ts = F_Small->CalcTextSizeA(F_Small->FontSize, FLT_MAX, colW - 60, msg.c_str());
+        float h = std::max(44.f, ts.y + 24), y = listY - 12 - h + (1 - g_statusAnim) * 8;
+        GlassPanel(dl, ImVec2(rx, y), ImVec2(rx + colW, y + h), 13, 0.55f);
+        ImVec2 c(rx + 24, y + h * 0.5f);
         if (st == St::Starting || st == St::Injecting) {
             for (int i = 0; i < 10; ++i) {
                 float a = g_time * 6.f + i * IM_PI * 2 / 10;
-                dl->AddCircleFilled(ImVec2(sp.x + 9 + std::cos(a) * 7, sp.y + 9 + std::sin(a) * 7), 1.7f, Fade(Accent(i / 10.f), g_alpha), 8);
+                dl->AddCircleFilled(ImVec2(c.x + std::cos(a) * 7, c.y + std::sin(a) * 7), 1.7f, Fade(Accent(i / 10.f), g_alpha), 8);
             }
-        } else if (st == St::Running) {
-            dl->AddCircleFilled(ImVec2(sp.x + 9, sp.y + 9), 9, Fade(Accent(0.18f), g_alpha), 20);
-            Check(dl, ImVec2(sp.x + 9, sp.y + 9), 6, Fade(Accent(), g_alpha));
         } else {
-            dl->AddCircleFilled(ImVec2(sp.x + 9, sp.y + 9), 9, Fade(RGBA(255, 104, 116, 0.18f), g_alpha), 20);
-            Cross(dl, ImVec2(sp.x + 9, sp.y + 9), 3.5f, Fade(RGBA(255, 104, 116), g_alpha), 1.8f);
+            dl->AddCircleFilled(c, 9, Fade(Fade(col, 0.18f), g_alpha), 20);
+            if (st == St::Running) Check(dl, c, 6, Fade(col, g_alpha)); else Cross(dl, c, 3.5f, Fade(col, g_alpha), 1.8f);
         }
-        Tx(dl, F_Body, ImVec2(sp.x + 28, sp.y), col, msg.c_str());
-        g_alpha = sa;
+        dl->AddText(F_Small, F_Small->FontSize, ImVec2(rx + 46, y + (h - ts.y) * 0.5f), Fade(col, g_alpha), msg.c_str(), nullptr, colW - 60);
+        g_alpha = e;
     }
-
-    // ---- right: info card
-    float cx = disp.x - 360 + (1 - e) * 24, cy = 104, cw = 312;
-    float chH = 346;
-    dl->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cw, cy + chH), Fade(RGBA(16, 18, 23, 0.86f), e), 16);
-    dl->AddRect(ImVec2(cx, cy), ImVec2(cx + cw, cy + chH), Fade(RGBA(255, 255, 255, 0.07f), e), 16);
-    if (u.found) {
-        // a new version instead of the feature list
-        Tx(dl, F_Small, ImVec2(cx + 20, cy + 18), Accent(), ((u.required ? "ОБЯЗАТЕЛЬНОЕ ОБНОВЛЕНИЕ " : "ДОСТУПНО ОБНОВЛЕНИЕ ") + u.version).c_str());
-        float bottom = cy + (u.required ? 224.f : 146.f);
-        dl->PushClipRect(ImVec2(cx + 20, cy + 44), ImVec2(cx + cw - 20, bottom), true);
-        dl->AddText(F_Body, F_Body->FontSize, ImVec2(cx + 20, cy + 44), Fade(RGBA(214, 218, 226), e), u.notes.empty() ? "Новая версия ZenClient." : u.notes.c_str(), nullptr, cw - 40);
-        dl->PopClipRect();
-        if (!u.required) {
-            ImGui::SetCursorScreenPos(ImVec2(cx + 14, cy + 158));
-            if (BigButton("upd", ("Обновить до " + u.version).c_str(), "Лаунчер перезапустится сам", ImVec2(cw - 28, 62), false, !busy && !updating)) upd::Install();
-        }
-    } else Tx(dl, F_Small, ImVec2(cx + 20, cy + 18), RGBA(100, 106, 118), "ЧТО ВНУТРИ");
-    const char* feats[] = {"Хитбоксы врагов и предметов", "God Mode, полёт, noclip", "Ускорение и заморозка врагов",
-                           "Монеты и открытие всех предметов", "Новый интерфейс главного меню", "Темы и акцентные цвета"};
-    for (int i = 0; i < 6 && !u.found; ++i) {
-        float t = std::clamp(g_intro * 1.6f - i * 0.12f, 0.f, 1.f);
-        float yy = cy + 46 + i * 30 + (1 - EaseOut(t)) * 6;
-        float sa = g_alpha; g_alpha = e * t;
-        dl->AddCircleFilled(ImVec2(cx + 29, yy + 9), 8, Fade(Accent(0.16f), g_alpha), 20);
-        Check(dl, ImVec2(cx + 29, yy + 9), 5, Fade(Accent(), g_alpha));
-        Tx(dl, F_Body, ImVec2(cx + 46, yy), RGBA(214, 218, 226), feats[i]);
-        g_alpha = sa;
-    }
-    float sy = cy + 236;
-    dl->AddLine(ImVec2(cx + 20, sy), ImVec2(cx + cw - 20, sy), Fade(RGBA(255, 255, 255, 0.06f), e));
-    Tx(dl, F_Small, ImVec2(cx + 20, sy + 12), RGBA(100, 106, 118), "ПРОВЕРКА");
-    auto row = [&](float y, const char* label, bool ok) {
-        Tx(dl, F_Small, ImVec2(cx + 20, y), RGBA(170, 176, 188), label);
-        ImVec2 c(cx + cw - 30, y + 8);
-        if (ok) Check(dl, c, 5, Fade(Accent(), e)); else Cross(dl, c, 4, Fade(RGBA(255, 104, 116), e), 1.6f);
-    };
-    row(sy + 34, "Granny Legacy.exe", g_exeOk);
-    row(sy + 54, "ZenClient\\ZenClient.dll", g_dllOk);
-    Tx(dl, F_Small, ImVec2(cx + 20, sy + 74), RGBA(100, 106, 118), g_wine ? "Среда: Steam Proton / Wine" : "Среда: Windows");
-
-    g_alpha = e * (1 - g_statusAnim);      // makes room for the status line
-    Tx(dl, F_Small, ImVec2(x0, disp.y - 34), RGBA(90, 96, 108), "Настройки клиента: ZenClient\\config.ini   ·   Правый Shift — меню в игре");
-    g_alpha = e;
     ImGui::End();
     ImGui::PopStyleColor();
 }
@@ -458,13 +555,14 @@ void BuildFonts() {
     if (!F_Body) F_Body = io.Fonts->AddFontDefault();
     F_Small = load("Inter-Medium.ttf", 13.f); if (!F_Small) F_Small = F_Body;
     F_Semi = load("Inter-SemiBold.ttf", 16.f); if (!F_Semi) F_Semi = F_Body;
-    F_Title = load("Inter-SemiBold.ttf", 20.f); if (!F_Title) F_Title = F_Semi;
+    F_Item = load("Inter-SemiBold.ttf", 14.f); if (!F_Item) F_Item = F_Body;
+    F_Title = load("Inter-SemiBold.ttf", 22.f); if (!F_Title) F_Title = F_Semi;
     F_Huge = load("Inter-Bold.ttf", 50.f); if (!F_Huge) F_Huge = F_Title;
     io.FontDefault = F_Body;
 }
 
-// Dev-only automation (only when ZenClient\dev\ exists): dev\launcher.txt = "shot <sec>" / "zen <sec>" / "vanilla <sec>" / "update <sec>".
-float g_devShotAt = -1.f, g_devLaunchAt = -1.f, g_devUpdateAt = -1.f; int g_devLaunch = 0; bool g_devLoaded = false;
+// Dev-only automation (only when ZenClient\dev\ exists): dev\launcher.txt = "shot <sec>" / "zen <sec>" / "update <sec>" / "list <sec>" / "beta <sec>" / "stable <sec>".
+float g_devShotAt = -1.f, g_devLaunchAt = -1.f, g_devUpdateAt = -1.f, g_devListAt = -1.f, g_devChannelAt[2] = {-1.f, -1.f}; bool g_devLoaded = false;
 void SaveShot();
 void DevTick() {
     if (!g_devLoaded) {
@@ -475,17 +573,18 @@ void DevTick() {
             while (fgets(line, sizeof line, f)) {
                 if (sscanf(line, "shot %f", &t) == 1) g_devShotAt = t;
                 if (sscanf(line, "update %f", &t) == 1) g_devUpdateAt = t;
-                if (sscanf(line, "zen %f", &t) == 1) { g_devLaunchAt = t; g_devLaunch = 1; }
-                if (sscanf(line, "vanilla %f", &t) == 1) { g_devLaunchAt = t; g_devLaunch = 2; }
+                if (sscanf(line, "zen %f", &t) == 1) g_devLaunchAt = t;
+                if (sscanf(line, "list %f", &t) == 1) g_devListAt = t;
+                if (sscanf(line, "stable %f", &t) == 1) g_devChannelAt[0] = t;
+                if (sscanf(line, "beta %f", &t) == 1) g_devChannelAt[1] = t;
             }
             fclose(f);
         }
     }
     if (g_devUpdateAt > 0 && g_time >= g_devUpdateAt) { g_devUpdateAt = -1; upd::Install(); }
-    if (g_devLaunchAt > 0 && g_time >= g_devLaunchAt) {
-        g_devLaunchAt = -1; bool z = g_devLaunch == 1; g_withZen = z; g_state = St::Starting;
-        std::thread([z] { Launch(z); }).detach();
-    }
+    if (g_devListAt > 0 && g_time >= g_devListAt) { g_devListAt = -1; g_openList = true; }
+    for (int i = 0; i < 2; ++i) if (g_devChannelAt[i] > 0 && g_time >= g_devChannelAt[i]) { g_devChannelAt[i] = -1; PickChannel(i); }
+    if (g_devLaunchAt > 0 && g_time >= g_devLaunchAt) { g_devLaunchAt = -1; StartGame(); }
 }
 void SaveShot() {
     ID3D11Texture2D* bb = nullptr;
@@ -556,6 +655,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_dllOk = Exists(g_dir + L"ZenClient\\ZenClient.dll");
     g_wine = IsWine();
     LoadAccent();
+    LoadNotes();
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_CLASSDC;
@@ -612,6 +712,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
+        RECT rc{};
+        GetClientRect(g_hwnd, &rc);
+        BlurPrepare(g_dev, g_ctx, rc.right, rc.bottom, DXGI_FORMAT_R8G8B8A8_UNORM);
+        BlurSettings(0.62f, 1.25f);
         DrawUi();
         DevTick();
         ImGui::Render();
@@ -626,6 +730,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     while (upd::Swapping()) Sleep(20);      // closed in the middle of the replacement: let it finish
     int code = 0;
     if (g_proc) { DWORD c = 0; GetExitCodeProcess(g_proc, &c); code = (int)c; }
+    BlurShutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

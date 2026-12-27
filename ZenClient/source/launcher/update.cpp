@@ -21,7 +21,7 @@ const wchar_t kWork[] = L"ZenClient.update\\";      // temporary: new\, old\, jo
 const wchar_t kGame[] = L"Granny Legacy.exe";
 const uint64_t kMaxZip = 256ull << 20, kMaxUnpacked = 512ull << 20;
 
-struct Shared { std::mutex m; Info info; std::wstring dir; std::string ref; bool busy = false; std::atomic<bool> swapping{false}; };
+struct Shared { std::mutex m; Info info; std::wstring dir; std::string ref; int installed = Stable; unsigned gen = 0; bool busy = false; std::atomic<bool> swapping{false}; };
 Shared& G() { static Shared* s = new Shared; return *s; }   // never destroyed: used by detached threads
 
 std::wstring W(const std::string& s) {
@@ -276,7 +276,7 @@ bool GoodPath(const std::string& p) {
 // What belongs to the player inside ZenClient\ and is never replaced or deleted.
 bool Personal(const std::wstring& rel) {
     std::wstring l = Lower(rel);
-    return l == L"zenclient\\config.ini" || l == L"zenclient\\unlock_backup.ini" || l == L"zenclient\\launcher.log" ||
+    return l == L"zenclient\\config.ini" || l == L"zenclient\\unlock_backup.ini" || l == L"zenclient\\launcher.log" || l == L"zenclient\\launcher.ini" ||
            l.rfind(L"zenclient\\configs\\", 0) == 0 || l.rfind(L"zenclient\\themes\\", 0) == 0;
 }
 
@@ -379,49 +379,93 @@ bool HttpGet(const std::string& url, uint64_t limit, const std::function<void(ui
 }
 std::string NetError(int status) { return status == 0 ? "Нет связи с GitHub" : "GitHub ответил ошибкой " + std::to_string(status); }
 
-void Finish(State st, const std::string& err = "") {
-    { std::lock_guard<std::mutex> lk(G().m); G().info.state = st; G().info.error = err; G().busy = false; }
+// gen: the check this result belongs to; an outdated one (the channel was changed meanwhile) is dropped.
+void Finish(unsigned gen, State st, const std::string& err = "") {
+    {
+        std::lock_guard<std::mutex> lk(G().m);
+        if (gen != G().gen) return;
+        G().info.state = st; G().info.error = err; G().busy = false;
+    }
     if (!err.empty()) Log(G().dir, "%s", err.c_str());
 }
+const char* Repo(int channel) { return channel == Beta ? ZEN_BETA_REPO : ZEN_REPO; }
+const char* ChannelName(int channel) { return channel == Beta ? "beta" : "stable"; }
 
-void DoCheck() {
+// ---- ZenClient\launcher.ini. Without it the channel is the one update.json was made for: whoever unpacked the beta
+// by hand stays with the beta.
+void LoadChannels(const std::wstring& dir, int& chosen, int& installed) {
+    std::string text;
+    chosen = installed = Stable;
+    if (ReadAll(dir + L"update.json", text)) {
+        JParser ps{text.data(), text.data() + text.size(), {}};
+        if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) ps.p += 3;
+        JVal root;
+        if (ps.Value(root) && root.t == JVal::Obj)
+            if (const JVal* v = root.Get("channel"); v && v->t == JVal::Str && v->s == "beta") chosen = installed = Beta;
+    }
+    if (!ReadAll(dir + L"ZenClient\\launcher.ini", text)) return;
+    text = "\n" + text;
+    auto get = [&](const char* key, int& v) {
+        size_t p = text.find(std::string("\n") + key + "=");
+        if (p == std::string::npos) return;
+        std::string s = text.substr(p + strlen(key) + 2, 6);
+        if (s.rfind("beta", 0) == 0) v = Beta; else if (s.rfind("stable", 0) == 0) v = Stable;
+    };
+    get("channel", chosen);
+    get("installed", installed);
+}
+void SaveChannels(const std::wstring& dir, int chosen, int installed) {
+    if (!WriteAll(dir + L"ZenClient\\launcher.ini", std::string("channel=") + ChannelName(chosen) + "\ninstalled=" + ChannelName(installed) + "\n"))
+        Log(dir, "launcher.ini cannot be written, error %lu", GetLastError());
+}
+
+void DoCheck(unsigned gen, int ch) {
     const std::wstring dir = G().dir;
+    const std::string repo = Repo(ch);
     std::string text, err, ref = ZEN_BRANCH, ver, min, notes, cur = CurrentVersion(dir);
     int status = 0;
     // Everything is read from one commit: files of a branch are cached by GitHub for some minutes. Without the
     // commit id (the API allows 60 requests an hour) the branch itself is used.
-    if (g_fetch("https://api.github.com/repos/" ZEN_REPO "/commits/" ZEN_BRANCH, 4096, nullptr, text, status) && text.size() == 40 &&
+    if (g_fetch("https://api.github.com/repos/" + repo + "/commits/" ZEN_BRANCH, 4096, nullptr, text, status) && text.size() == 40 &&
         text.find_first_not_of("0123456789abcdef") == std::string::npos) ref = text;
-    if (!g_fetch("https://raw.githubusercontent.com/" ZEN_REPO "/" + ref + "/update.json", 256 << 10, nullptr, text, status))
-        return Finish(State::Failed, status == 404 ? "В репозитории нет update.json" : NetError(status));
-    if (!ParseManifest(text, ver, min, notes, &err)) return Finish(State::Failed, "Ошибка в update.json: " + err);
-    bool found = VersionCompare(ver, cur) > 0;
-    Log(dir, "launcher " ZEN_VERSION ", installed %s, newest %s, required for versions below %s, %s", cur.c_str(), ver.c_str(), min.c_str(), ref.c_str());
+    if (!g_fetch("https://raw.githubusercontent.com/" + repo + "/" + ref + "/update.json", 256 << 10, nullptr, text, status))
+        return Finish(gen, State::Failed, status != 404 ? NetError(status) : ch == Beta ? "Бета-канал пока пуст" : "В репозитории нет update.json");
+    if (!ParseManifest(text, ver, min, notes, &err)) return Finish(gen, State::Failed, "Ошибка в update.json: " + err);
+    bool found, back;
     {
         std::lock_guard<std::mutex> lk(G().m);
+        if (gen != G().gen) return;
         Info& i = G().info;
-        i.version = ver; i.notes = notes; i.found = found; i.required = found && VersionCompare(cur, min) < 0;
+        const bool newer = VersionCompare(ver, cur) > 0;
+        back = ch == Stable && G().installed == Beta && !newer;
+        found = newer || back;
+        i.version = ver; i.notes = notes; i.found = found; i.back = back;
+        i.required = newer && (ch == Beta || VersionCompare(cur, min) < 0);
         G().ref = ref;
     }
-    Finish(found ? State::Available : State::Latest);
+    Log(dir, "launcher " ZEN_VERSION ", installed %s, channel %s, newest %s, required for versions below %s, %s", cur.c_str(), ChannelName(ch), ver.c_str(), ch == Beta ? ver.c_str() : min.c_str(), ref.c_str());
+    Finish(gen, found ? State::Available : State::Latest);
 }
 
-void DoInstall() {
+void DoInstall(unsigned gen) {
     const std::wstring dir = G().dir;
     std::string ref, cur, zip, err;
-    { std::lock_guard<std::mutex> lk(G().m); ref = G().ref; cur = G().info.current; }
-    if (GameRunning(dir)) return Finish(State::Failed, "Сначала закройте игру");
+    int ch;
+    bool back;
+    { std::lock_guard<std::mutex> lk(G().m); ref = G().ref; cur = G().info.current; ch = G().info.channel; back = G().info.back; }
+    if (GameRunning(dir)) return Finish(gen, State::Failed, "Сначала закройте игру");
     int status = 0;
     auto got = [](uint64_t n) { std::lock_guard<std::mutex> lk(G().m); G().info.bytes = n; };
     if (ref == ZEN_BRANCH) ref = "refs/heads/" ZEN_BRANCH;
-    if (!g_fetch("https://codeload.github.com/" ZEN_REPO "/zip/" + ref, kMaxZip, got, zip, status)) return Finish(State::Failed, NetError(status));
+    if (!g_fetch(std::string("https://codeload.github.com/") + Repo(ch) + "/zip/" + ref, kMaxZip, got, zip, status)) return Finish(gen, State::Failed, NetError(status));
     { std::lock_guard<std::mutex> lk(G().m); G().info.state = State::Installing; }
     G().swapping = true;
-    bool ok = InstallZip(dir, zip, cur, &err);
+    bool ok = InstallZip(dir, zip, cur, &err, back);
+    if (ok) SaveChannels(dir, ch, ch);
     G().swapping = false;
-    if (!ok) return Finish(State::Failed, err);
-    Log(dir, "updated from %s to %s", cur.c_str(), CurrentVersion(dir).c_str());
-    Finish(State::Restart);
+    if (!ok) return Finish(gen, State::Failed, err);
+    Log(dir, "updated from %s to %s, channel %s", cur.c_str(), CurrentVersion(dir).c_str(), ChannelName(ch));
+    Finish(gen, State::Restart);
 }
 
 bool GoodVersion(const std::string& v) {
@@ -480,7 +524,7 @@ std::string CurrentVersion(const std::wstring& dir) {
     return ZEN_VERSION;
 }
 
-bool InstallZip(const std::wstring& dir, const std::string& data, const std::string& current, std::string* err) {
+bool InstallZip(const std::wstring& dir, const std::string& data, const std::string& current, std::string* err, bool anyVersion) {
     // the client's files are deleted below, among them a README.md: never do that outside the game folder
     if (!Exists(dir + kGame)) return Fail(err, "Рядом с лаунчером нет Granny Legacy.exe");
     Lock lock(0);
@@ -491,7 +535,7 @@ bool InstallZip(const std::wstring& dir, const std::string& data, const std::str
     if (!zip.Open()) return Fail(err, "Архив с GitHub повреждён, попробуйте ещё раз");
     std::string text, ver, min, notes;
     if (!zip.Read("update.json", text) || !ParseManifest(text, ver, min, notes, nullptr)) return Fail(err, "В репозитории неверный update.json");
-    if (VersionCompare(ver, current) <= 0) return Fail(err, "GitHub отдал старую версию, попробуйте через 5 минут");
+    if (!anyVersion && VersionCompare(ver, current) <= 0) return Fail(err, "GitHub отдал старую версию, попробуйте через 5 минут");
     for (const char* need : {"ZenClient.exe", "ZenClient/ZenClient.dll"})
         if (!zip.Read(need, text) || text.compare(0, 2, "MZ") != 0) return Fail(err, std::string("В репозитории нет файла ") + need);
 
@@ -563,6 +607,8 @@ bool Busy() { State s = Get().state; return s == State::Downloading || s == Stat
 bool Swapping() { return G().swapping; }
 
 void Start(const std::wstring& dir, unsigned long waitPid) {
+    unsigned gen;
+    int ch;
     {
         std::lock_guard<std::mutex> lk(G().m);
         if (G().busy) return;
@@ -570,25 +616,48 @@ void Start(const std::wstring& dir, unsigned long waitPid) {
         G().dir = dir;
         G().info = Info{};
         G().info.current = CurrentVersion(dir);
+        LoadChannels(dir, ch, G().installed);
+        G().info.channel = ch;
+        gen = ++G().gen;
     }
-    std::thread([dir, waitPid] {
+    std::thread([dir, waitPid, gen, ch] {
         if (waitPid)
             if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, waitPid)) { WaitForSingleObject(h, 10000); CloseHandle(h); }
         {
             Lock lock(0);
             if (lock.ok && !Exists(dir + kWork + L"journal.txt")) Clear(dir + kWork, true);
         }
-        DoCheck();
+        DoCheck(gen, ch);
     }).detach();
 }
+bool SetChannel(int ch) {
+    unsigned gen;
+    {
+        std::lock_guard<std::mutex> lk(G().m);
+        State s = G().info.state;
+        if (s == State::Downloading || s == State::Installing || s == State::Restart || G().dir.empty()) return false;
+        if (ch != G().info.channel) SaveChannels(G().dir, ch, G().installed);
+        Info i;
+        i.current = G().info.current;
+        i.channel = ch;
+        G().info = i;
+        G().busy = true;
+        gen = ++G().gen;
+    }
+    std::thread(DoCheck, gen, ch).detach();
+    return true;
+}
+bool Recheck() { return SetChannel(Get().channel); }
 void Install() {
+    unsigned gen;
     {
         std::lock_guard<std::mutex> lk(G().m);
         if (G().busy || !G().info.found) return;
+        gen = G().gen;
         G().busy = true;
         G().info.state = State::Downloading; G().info.error.clear(); G().info.bytes = 0;
     }
-    std::thread(DoInstall).detach();
+    std::thread(DoInstall, gen).detach();
 }
 
 } // namespace upd

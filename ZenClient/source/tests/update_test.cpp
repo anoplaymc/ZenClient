@@ -168,9 +168,43 @@ int main(int argc, char** argv) {
         u = check(); CHECK(u.state == upd::State::Available && u.found && !u.required && u.version == "9.0" && u.notes == "Новое" && u.current == ZEN_VERSION);
         CHECK(NoWork(Snap(d)) == Snap(d) && Slurp(d + L"ZenClient.exe") == "MZ old exe");                   // waits for the button
         upd::Install(); u = Wait(); CHECK(u.state == upd::State::Failed && u.found);                        // the archive is missing
-        g_server[load + sha] = zip; upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart); CHECK(NoWork(Snap(d)) == kResult);
-        upd::Info after; upd::Start(d, 0); after = Wait(); CHECK(after.state == upd::State::Latest && after.current == "9.0"); CHECK(Snap(d) == kResult);
+        g_server[load + sha] = zip; upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart); const Files done = with(kResult, "ZenClient\\launcher.ini", "channel=stable\ninstalled=stable\n"); CHECK(NoWork(Snap(d)) == done);
+        upd::Info after; upd::Start(d, 0); after = Wait(); CHECK(after.state == upd::State::Latest && after.current == "9.0"); CHECK(Snap(d) == done);
         CHECK(Slurp(d + L"ZenClient\\launcher.log").find("updated from") != std::string::npos);
+    }
+    {   // channels
+        const std::string sraw = "https://raw.githubusercontent.com/" ZEN_REPO "/" ZEN_BRANCH "/update.json", braw = "https://raw.githubusercontent.com/" ZEN_BETA_REPO "/" ZEN_BRANCH "/update.json",
+            sload = "https://codeload.github.com/" ZEN_REPO "/zip/refs/heads/" ZEN_BRANCH, bload = "https://codeload.github.com/" ZEN_BETA_REPO "/zip/refs/heads/" ZEN_BRANCH;
+        auto man = [](const std::string& ver, const std::string& min = "0") { return "{\"version\":\"" + ver + "\",\"min_version\":\"" + min + "\",\"notes\":\"n\"}"; };
+        auto pack = [&](const std::string& json) { return MakeZip(with(kRepo, "update.json", json)); };
+        std::wstring d = fresh(); const std::wstring ini = d + L"ZenClient\\launcher.ini";
+        g_server.clear(); g_server[sraw] = man("9.0");
+        upd::Start(d, 0); auto u = Wait(); CHECK(u.channel == upd::Stable && u.found && !u.required && !u.back);        // without a choice: stable
+        CHECK(!Has(ini));
+        CHECK(upd::SetChannel(upd::Beta)); CHECK(upd::Get().state != upd::State::Available); u = Wait();
+        CHECK(u.channel == upd::Beta && u.state == upd::State::Failed && !u.found && !u.required && !u.error.empty()); printf("  %s\n", u.error.c_str());   // no repository: the game may start
+        CHECK(Slurp(ini) == "channel=beta\ninstalled=stable\n");
+        g_server[braw] = man("9.5"); CHECK(upd::Recheck()); u = Wait(); CHECK(u.found && u.required && u.version == "9.5");      // every beta update is required
+        g_server[bload] = pack(man("9.5")); upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart); CHECK(!upd::SetChannel(upd::Stable));
+        CHECK(Slurp(ini) == "channel=beta\ninstalled=beta\n" && upd::CurrentVersion(d) == "9.5");
+        upd::Start(d, 0); u = Wait(); CHECK(u.channel == upd::Beta && u.state == upd::State::Latest && u.current == "9.5");
+        // back to stable: a lower, the same and a higher number
+        CHECK(upd::SetChannel(upd::Stable)); u = Wait(); CHECK(u.found && u.back && !u.required && u.version == "9.0");
+        g_server[sraw] = man("9.5", "9.5"); upd::Recheck(); u = Wait(); CHECK(u.found && u.back && !u.required);
+        g_server[sraw] = man("9.6", "9.6"); upd::Recheck(); u = Wait(); CHECK(u.found && !u.back && u.required);
+        g_server[sraw] = man("9.0"); g_server[sload] = pack(man("9.0")); upd::Recheck(); u = Wait(); upd::Install(); u = Wait();
+        CHECK(u.state == upd::State::Restart && upd::CurrentVersion(d) == "9.0" && Slurp(ini) == "channel=stable\ninstalled=stable\n");
+        CHECK(Slurp(d + L"ZenClient\\config.ini") == "god=1" && Slurp(d + L"ZenClient\\configs\\Мой.json") == "cfg");
+        upd::Start(d, 0); u = Wait(); CHECK(u.state == upd::State::Latest && !u.back);
+        // a stable version newer than the beta: nothing to install, no way down
+        g_server[braw] = man("8.0"); upd::SetChannel(upd::Beta); u = Wait(); CHECK(u.state == upd::State::Latest && !u.found && !u.back);
+        // quick changes of the mind: only the last answer counts
+        for (int i = 0; i < 40; ++i) upd::SetChannel(i & 1); u = Wait(); Sleep(150); u = upd::Get(); CHECK(u.channel == upd::Beta && u.state == upd::State::Latest && u.version == "8.0");
+        // the beta unpacked by hand stays in the beta; damaged files mean stable
+        std::wstring h = fresh(); Put(h, {{"update.json", "{\"version\":\"9.5\",\"channel\":\"beta\"}"}}); g_server[braw] = man("9.7");
+        upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Beta && u.required && u.current == "9.5");
+        Put(h, {{"ZenClient\\launcher.ini", "\xFF\x00garbage\nchannel=\ninstalled"}, {"update.json", "{"}}); upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Stable);
+        Put(h, {{"ZenClient\\launcher.ini", "channel=beta\r\ninstalled=stable\r\n"}}); upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Beta);
     }
     if (argc > 2) {   // a real (compressed) archive
         std::wstring d = fresh(); std::string z = Slurp(W(argv[2]));
