@@ -330,9 +330,9 @@ void LoadNotes() {
 void StartGame() { g_state = St::Starting; std::thread([] { Launch(true); }).detach(); }
 void PickChannel(int ch) { if (upd::SetChannel(ch)) g_checkFrom = g_time; }
 
-const char* const kChannelName[] = {"Стабильный", "Бета-тест"};
-const char* const kChannelText[] = {"Проверенные версии", "Ранний доступ, обновления обязательны"};
-ImU32 ChannelColor(int ch) { return ch == upd::Beta ? RGBA(255, 176, 66) : RGBA(52, 211, 120); }
+const char* const kChannelName[] = {"Стабильный", "Бета-тест", "Классика"};
+const char* const kChannelText[] = {"Проверенные версии", "Ранний доступ, обновления обязательны", "Старый ZenClient 1.0"};
+ImU32 ChannelColor(int ch) { return ch == upd::Classic ? RGBA(150, 156, 168) : ch == upd::Beta ? RGBA(255, 176, 66) : RGBA(52, 211, 120); }
 
 // One channel in the list.
 bool ListItem(const char* id, const char* title, const char* text, ImU32 dot, bool selected, bool enabled) {
@@ -386,7 +386,7 @@ void ChannelList(ImVec2 p, ImVec2 size, const upd::Info& u, bool locked) {
         ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
         BlurCapture(pl);
         GlassPanel(pl, wp, ImVec2(wp.x + ws.x, wp.y + ws.y), 15, 0.66f);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             ImGui::PushID(i);
             if (ListItem("##ch", kChannelName[i], kChannelText[i], ChannelColor(i), u.channel == i, !locked)) { PickChannel(i); ImGui::CloseCurrentPopup(); }
             ImGui::PopID();
@@ -427,7 +427,7 @@ void DrawUi() {
     const float M = 36, colW = 312, rx = disp.x - M - colW + (1 - e) * 24, lx = M - (1 - e) * 24;
 
     // ---- title bar
-    const std::string head = u.state == upd::State::Checking ? "Проверяю обновления…" : u.back ? "Доступна стабильная версия" : u.found ? "Есть обновление " + u.version : u.state == upd::State::Latest ? "Последняя версия" : u.error;
+    const std::string head = u.state == upd::State::Checking ? "Проверяю обновления…" : u.move ? "Можно установить версию " + u.version : u.back ? "Доступна стабильная версия" : u.found ? "Есть обновление " + u.version : u.state == upd::State::Latest ? "Последняя версия" : u.error;
     dl->AddCircleFilled(ImVec2(M + 5, 27), 4.f + 3.f * (0.5f + 0.5f * std::sin(g_time * 3.f)), Fade(ChannelColor(u.channel), e * 0.2f), 20);
     dl->AddCircleFilled(ImVec2(M + 5, 27), 4.f, Fade(ChannelColor(u.channel), e), 20);
     Tx(dl, F_Small, ImVec2(M + 20, 19), RGBA(150, 156, 168), head.c_str());
@@ -461,8 +461,8 @@ void DrawUi() {
     const ImVec2 ca(lx, 222), cb(lx + disp.x - 3 * M - colW, disp.y - M);
     GlassPanel(dl, ca, cb, 18, 0.50f);
     const float tw = cb.x - ca.x - 44;
-    std::string title = u.back ? "СТАБИЛЬНАЯ ВЕРСИЯ " + u.version : u.found ? (u.required ? "ОБЯЗАТЕЛЬНОЕ ОБНОВЛЕНИЕ " : "ДОСТУПНО ОБНОВЛЕНИЕ ") + u.version : "ЧТО НОВОГО В " + u.current;
-    std::string text = u.back ? "Сейчас установлена версия из бета-канала. Можно вернуться на стабильную: настройки, конфиги и темы сохранятся." : u.found ? u.notes : g_notes;
+    std::string title = u.move ? "ПЕРЕХОД НА ВЕРСИЮ " + u.version : u.back ? "СТАБИЛЬНАЯ ВЕРСИЯ " + u.version : u.found ? (u.required ? "ОБЯЗАТЕЛЬНОЕ ОБНОВЛЕНИЕ " : "ДОСТУПНО ОБНОВЛЕНИЕ ") + u.version : "ЧТО НОВОГО В " + u.current;
+    std::string text = u.move ? "Установится старый ZenClient со своим лаунчером и меню. Нынешние настройки останутся и вернутся, когда вы снова перейдёте на стабильный канал или бету. Конфиги и темы не удаляются.\n\nЧтобы остаться на этой версии, выберите другой канал в списке." : u.back ? "Сейчас установлена версия из бета-канала. Можно вернуться на стабильную: настройки, конфиги и темы сохранятся." : u.found ? u.notes : g_notes;
     if (text.empty()) text = u.found ? "Новая версия ZenClient." : "Мод-меню открывается в игре на правый Shift.\nКаждый раздел, цвет и кнопка настраиваются во вкладке «Тема».";
     Tx(dl, F_Small, ImVec2(ca.x + 22, ca.y + 20), u.found ? Accent() : RGBA(130, 136, 148), title.c_str());
     const bool offer = u.found && !u.required;
@@ -490,7 +490,7 @@ void DrawUi() {
     ChannelList(ImVec2(rx, listY), ImVec2(colW, listH), u, busy || updating);
     if (u.required) {
         // takes the place of the start button until the update is installed
-        if (BigButton("upd", ("Обновить до " + u.version).c_str(), u.channel == upd::Beta ? "Обновления бета-канала обязательны" : "Без него игра не запустится", ImVec2(rx, playY), ImVec2(colW, playH), true, !busy && !updating)) upd::Install();
+        if (BigButton("upd", ((u.move ? "Перейти на " : "Обновить до ") + u.version).c_str(), u.move ? "Старый лаунчер и старое меню" : u.channel == upd::Beta ? "Обновления бета-канала обязательны" : "Без него игра не запустится", ImVec2(rx, playY), ImVec2(colW, playH), true, !busy && !updating)) upd::Install();
     } else if (BigButton("zen", "Играть", !g_exeOk ? "Нет Granny Legacy.exe" : !g_dllOk ? "Нет ZenClient.dll" : wait ? "Проверяю обновления…" : "Правый Shift — меню в игре", ImVec2(rx, playY), ImVec2(colW, playH), false, !busy && !updating && !wait && g_exeOk && g_dllOk)) StartGame();
 
     // ---- status above the list
@@ -546,7 +546,7 @@ void BuildFonts() {
 }
 
 // Dev-only automation (only when ZenClient\dev\ exists): dev\launcher.txt = "shot <sec>" / "zen <sec>" / "update <sec>" / "list <sec>" / "beta <sec>" / "stable <sec>".
-float g_devShotAt = -1.f, g_devLaunchAt = -1.f, g_devUpdateAt = -1.f, g_devListAt = -1.f, g_devChannelAt[2] = {-1.f, -1.f}; bool g_devLoaded = false;
+float g_devShotAt = -1.f, g_devLaunchAt = -1.f, g_devUpdateAt = -1.f, g_devListAt = -1.f, g_devChannelAt[3] = {-1.f, -1.f, -1.f}; bool g_devLoaded = false;
 void SaveShot();
 void DevTick() {
     if (!g_devLoaded) {
@@ -561,13 +561,14 @@ void DevTick() {
                 if (sscanf(line, "list %f", &t) == 1) g_devListAt = t;
                 if (sscanf(line, "stable %f", &t) == 1) g_devChannelAt[0] = t;
                 if (sscanf(line, "beta %f", &t) == 1) g_devChannelAt[1] = t;
+                if (sscanf(line, "classic %f", &t) == 1) g_devChannelAt[2] = t;
             }
             fclose(f);
         }
     }
     if (g_devUpdateAt > 0 && g_time >= g_devUpdateAt) { g_devUpdateAt = -1; upd::Install(); }
     if (g_devListAt > 0 && g_time >= g_devListAt) { g_devListAt = -1; g_openList = true; }
-    for (int i = 0; i < 2; ++i) if (g_devChannelAt[i] > 0 && g_time >= g_devChannelAt[i]) { g_devChannelAt[i] = -1; PickChannel(i); }
+    for (int i = 0; i < 3; ++i) if (g_devChannelAt[i] > 0 && g_time >= g_devChannelAt[i]) { g_devChannelAt[i] = -1; PickChannel(i); }
     if (g_devLaunchAt > 0 && g_time >= g_devLaunchAt) { g_devLaunchAt = -1; StartGame(); }
 }
 void SaveShot() {

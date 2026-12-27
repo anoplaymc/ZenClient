@@ -388,8 +388,11 @@ void Finish(unsigned gen, State st, const std::string& err = "") {
     }
     if (!err.empty()) Log(G().dir, "%s", err.c_str());
 }
-const char* Repo(int channel) { return channel == Beta ? ZEN_BETA_REPO : ZEN_REPO; }
-const char* ChannelName(int channel) { return channel == Beta ? "beta" : "stable"; }
+const char* Repo(int channel) { return channel == Classic ? ZEN_CLASSIC_REPO : channel == Beta ? ZEN_BETA_REPO : ZEN_REPO; }
+const char* ChannelName(int channel) { return channel == Classic ? "classic" : channel == Beta ? "beta" : "stable"; }
+void ChannelOf(const std::string& s, int& v) {
+    for (int c : {Stable, Beta, Classic}) if (s.rfind(ChannelName(c), 0) == 0) v = c;
+}
 
 // ---- ZenClient\launcher.ini. Without it the channel is the one update.json was made for: whoever unpacked the beta
 // by hand stays with the beta.
@@ -401,18 +404,21 @@ void LoadChannels(const std::wstring& dir, int& chosen, int& installed) {
         if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) ps.p += 3;
         JVal root;
         if (ps.Value(root) && root.t == JVal::Obj)
-            if (const JVal* v = root.Get("channel"); v && v->t == JVal::Str && v->s == "beta") chosen = installed = Beta;
+            if (const JVal* v = root.Get("channel"); v && v->t == JVal::Str) ChannelOf(v->s, installed);
     }
+    if ((installed == Classic) != g_classic) installed = g_classic ? Classic : Stable;
+    const int own = chosen = installed;
     if (!ReadAll(dir + L"ZenClient\\launcher.ini", text)) return;
     text = "\n" + text;
     auto get = [&](const char* key, int& v) {
         size_t p = text.find(std::string("\n") + key + "=");
         if (p == std::string::npos) return;
-        std::string s = text.substr(p + strlen(key) + 2, 6);
-        if (s.rfind("beta", 0) == 0) v = Beta; else if (s.rfind("stable", 0) == 0) v = Stable;
+        ChannelOf(text.substr(p + strlen(key) + 2, 7), v);
     };
     get("channel", chosen);
     get("installed", installed);
+    // the note is about other files (1.0 was unpacked by hand, or the power went off): believe the launcher that runs
+    if ((installed == Classic) != g_classic) chosen = installed = own;
 }
 void SaveChannels(const std::wstring& dir, int chosen, int installed) {
     if (!WriteAll(dir + L"ZenClient\\launcher.ini", std::string("channel=") + ChannelName(chosen) + "\ninstalled=" + ChannelName(installed) + "\n"))
@@ -429,18 +435,19 @@ void DoCheck(unsigned gen, int ch) {
     if (g_fetch("https://api.github.com/repos/" + repo + "/commits/" ZEN_BRANCH, 4096, nullptr, text, status) && text.size() == 40 &&
         text.find_first_not_of("0123456789abcdef") == std::string::npos) ref = text;
     if (!g_fetch("https://raw.githubusercontent.com/" + repo + "/" + ref + "/update.json", 256 << 10, nullptr, text, status))
-        return Finish(gen, State::Failed, status != 404 ? NetError(status) : ch == Beta ? "Бета-канал пока пуст" : "В репозитории нет update.json");
+        return Finish(gen, State::Failed, status != 404 ? NetError(status) : ch == Beta ? "Бета-канал пока пуст" : ch == Classic ? "Ветка 1.0 пока пуста" : "В репозитории нет update.json");
     if (!ParseManifest(text, ver, min, notes, &err)) return Finish(gen, State::Failed, "Ошибка в update.json: " + err);
-    bool found, back;
+    bool found, back, move;
     {
         std::lock_guard<std::mutex> lk(G().m);
         if (gen != G().gen) return;
         Info& i = G().info;
         const bool newer = VersionCompare(ver, cur) > 0;
-        back = ch == Stable && G().installed == Beta && !newer;
-        found = newer || back;
-        i.version = ver; i.notes = notes; i.found = found; i.back = back;
-        i.required = newer && (ch == Beta || VersionCompare(cur, min) < 0);
+        move = (ch == Classic) != (G().installed == Classic);
+        back = !move && ch == Stable && G().installed == Beta && !newer;
+        found = newer || back || move;
+        i.version = ver; i.notes = notes; i.found = found; i.back = back; i.move = move;
+        i.required = move || (newer && (ch == Beta || VersionCompare(cur, min) < 0));
         G().ref = ref;
     }
     Log(dir, "launcher " ZEN_VERSION ", installed %s, channel %s, newest %s, required for versions below %s, %s", cur.c_str(), ChannelName(ch), ver.c_str(), ch == Beta ? ver.c_str() : min.c_str(), ref.c_str());
@@ -451,8 +458,8 @@ void DoInstall(unsigned gen) {
     const std::wstring dir = G().dir;
     std::string ref, cur, zip, err;
     int ch;
-    bool back;
-    { std::lock_guard<std::mutex> lk(G().m); ref = G().ref; cur = G().info.current; ch = G().info.channel; back = G().info.back; }
+    bool back, move;
+    { std::lock_guard<std::mutex> lk(G().m); ref = G().ref; cur = G().info.current; ch = G().info.channel; back = G().info.back; move = G().info.move; }
     if (GameRunning(dir)) return Finish(gen, State::Failed, "Сначала закройте игру");
     int status = 0;
     auto got = [](uint64_t n) { std::lock_guard<std::mutex> lk(G().m); G().info.bytes = n; };
@@ -460,7 +467,7 @@ void DoInstall(unsigned gen) {
     if (!g_fetch(std::string("https://codeload.github.com/") + Repo(ch) + "/zip/" + ref, kMaxZip, got, zip, status)) return Finish(gen, State::Failed, NetError(status));
     { std::lock_guard<std::mutex> lk(G().m); G().info.state = State::Installing; }
     G().swapping = true;
-    bool ok = InstallZip(dir, zip, cur, &err, back);
+    bool ok = InstallZip(dir, zip, cur, &err, back || move, !move ? Swap::None : ch == Classic ? Swap::ToClassic : Swap::FromClassic);
     if (ok) SaveChannels(dir, ch, ch);
     G().swapping = false;
     if (!ok) return Finish(gen, State::Failed, err);
@@ -477,6 +484,11 @@ bool GoodVersion(const std::string& v) {
 
 Fetch g_fetch = HttpGet;
 int g_cutAfter = -1;
+#ifdef ZEN_CLASSIC_BUILD
+bool g_classic = true;
+#else
+bool g_classic = false;
+#endif
 
 uint32_t Crc32(const std::string& s) {
     static const auto t = [] {
@@ -524,7 +536,7 @@ std::string CurrentVersion(const std::wstring& dir) {
     return ZEN_VERSION;
 }
 
-bool InstallZip(const std::wstring& dir, const std::string& data, const std::string& current, std::string* err, bool anyVersion) {
+bool InstallZip(const std::wstring& dir, const std::string& data, const std::string& current, std::string* err, bool anyVersion, Swap swap) {
     // the client's files are deleted below, among them a README.md: never do that outside the game folder
     if (!Exists(dir + kGame)) return Fail(err, "Рядом с лаунчером нет Granny Legacy.exe");
     Lock lock(0);
@@ -567,6 +579,15 @@ bool InstallZip(const std::wstring& dir, const std::string& data, const std::str
     for (auto* f : kRootFiles) away(f);
     for (auto& f : files) away(f);
     for (auto& f : files) (Lower(f) == L"zenclient.exe" ? exe : mv).push_back({std::wstring(kWork) + L"new\\" + f, f});
+    if (swap != Swap::None) {       // the settings change places in the same all-or-nothing step
+        const std::wstring cfg = L"ZenClient\\config.ini", kept = L"ZenClient\\configs\\versions\\", now = kept + (swap == Swap::ToClassic ? L"config-new.ini" : L"config-1.0.ini"),
+            next = kept + (swap == Swap::ToClassic ? L"config-1.0.ini" : L"config-new.ini");
+        if (Exists(dir + cfg)) {
+            if (Exists(dir + now)) mv.push_back({now, std::wstring(kWork) + L"old\\" + now});
+            mv.push_back({cfg, now});
+        }
+        if (Exists(dir + next)) mv.push_back({next, cfg});
+    }
     mv.insert(mv.end(), exe.begin(), exe.end());
     std::string journal;
     for (auto& [a, b] : mv) journal += U8(a) + "\t" + U8(b) + "\n";

@@ -206,6 +206,55 @@ int main(int argc, char** argv) {
         Put(h, {{"ZenClient\\launcher.ini", "\xFF\x00garbage\nchannel=\ninstalled"}, {"update.json", "{"}}); upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Stable);
         Put(h, {{"ZenClient\\launcher.ini", "channel=beta\r\ninstalled=stable\r\n"}}); upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Beta);
     }
+    {   // the classic channel: 1.0 and the new versions keep their own settings
+        const std::string raw = "https://raw.githubusercontent.com/", load = "https://codeload.github.com/", tail = "/" ZEN_BRANCH "/update.json", zipt = "/zip/refs/heads/" ZEN_BRANCH;
+        auto man = [](const std::string& ver, const char* ch) { return "{\"version\":\"" + ver + "\",\"channel\":\"" + ch + "\"}"; };
+        auto pack = [&](const std::string& json, const char* exe) { return MakeZip(with(with(kRepo, "update.json", json), "ZenClient.exe", exe)); };
+        g_server.clear();
+        g_server[raw + ZEN_REPO + tail] = man("9.0", "stable"); g_server[load + ZEN_REPO + zipt] = pack(man("9.0", "stable"), "MZ stable");
+        g_server[raw + ZEN_BETA_REPO + tail] = man("9.5", "beta"); g_server[load + ZEN_BETA_REPO + zipt] = pack(man("9.5", "beta"), "MZ beta");
+        std::wstring d = fresh(); const std::wstring ini = d + L"ZenClient\\launcher.ini", cfg = d + L"ZenClient\\config.ini", kept = d + L"ZenClient\\configs\\versions\\";
+        upd::g_classic = false; upd::Start(d, 0); Wait();
+        upd::SetChannel(upd::Classic); auto u = Wait(); CHECK(u.state == upd::State::Failed && !u.found && !u.required && !u.error.empty()); printf("  %s\n", u.error.c_str());
+        g_server[raw + ZEN_CLASSIC_REPO + tail] = man("1.0", "classic"); g_server[load + ZEN_CLASSIC_REPO + zipt] = pack(man("1.0", "classic"), "MZ classic");
+        upd::Recheck(); u = Wait(); CHECK(u.found && u.move && u.required && !u.back && u.version == "1.0");
+        upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart && Slurp(d + L"ZenClient.exe") == "MZ classic" && Slurp(ini) == "channel=classic\ninstalled=classic\n");
+        CHECK(!Has(cfg) && Slurp(kept + L"config-new.ini") == "god=1" && Slurp(d + L"ZenClient\\configs\\Мой.json") == "cfg" && Slurp(d + L"ZenClient\\unlock_backup.ini") == "mine");
+        // now 1.0 runs
+        upd::g_classic = true; Put(d, {{"ZenClient\\config.ini", "old=1"}});
+        upd::Start(d, 0); u = Wait(); CHECK(u.channel == upd::Classic && !u.found && !u.move && u.state == (upd::VersionCompare(ZEN_VERSION, "1.0") >= 0 ? upd::State::Latest : upd::State::Available));
+        for (int to : {(int)upd::Beta, (int)upd::Stable}) {
+            upd::g_classic = true; upd::Start(d, 0); Wait(); upd::SetChannel(to); u = Wait(); CHECK(u.found && u.move && u.required);
+            upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart && Slurp(d + L"ZenClient.exe") == (to == upd::Beta ? "MZ beta" : "MZ stable"));
+            CHECK(Slurp(cfg) == "god=1" && Slurp(kept + L"config-1.0.ini") == "old=1" && !Has(kept + L"config-new.ini"));
+            upd::g_classic = false; upd::Start(d, 0); u = Wait(); CHECK(u.channel == to && u.state == upd::State::Latest && !u.move);
+            upd::SetChannel(upd::Classic); u = Wait(); CHECK(u.move); upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart && Slurp(cfg) == "old=1" && Slurp(kept + L"config-new.ini") == "god=1");
+        }
+        // an update inside a channel leaves the settings where they are
+        upd::g_classic = true; g_server[raw + ZEN_CLASSIC_REPO + tail] = man("9.9", "classic"); g_server[load + ZEN_CLASSIC_REPO + zipt] = pack(man("9.9", "classic"), "MZ classic2");
+        upd::Start(d, 0); u = Wait(); CHECK(u.found && !u.move); upd::Install(); u = Wait(); CHECK(u.state == upd::State::Restart && Slurp(cfg) == "old=1" && Slurp(kept + L"config-new.ini") == "god=1");
+        // unpacked by hand over the other line: the running launcher is right, the note is not
+        std::wstring h = fresh(); Put(h, {{"update.json", man("1.0", "classic")}, {"ZenClient\\launcher.ini", "channel=beta\ninstalled=beta\n"}});
+        upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Classic && !u.move);
+        upd::g_classic = false; Put(h, {{"update.json", man("9.5", "beta")}, {"ZenClient\\launcher.ini", "channel=classic\ninstalled=classic\n"}});
+        upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Beta && !u.move && !u.back);
+        // the choice made before the installation is remembered
+        Put(h, {{"ZenClient\\launcher.ini", "channel=classic\ninstalled=beta\n"}}); upd::Start(h, 0); u = Wait(); CHECK(u.channel == upd::Classic && u.move);
+        // power cut at any moment of the way there and back; also with a leftover of the settings
+        const std::string z1 = pack(man("1.0", "classic"), "MZ classic");
+        for (int left = 0; left < 2; ++left) for (upd::Swap sw : {upd::Swap::ToClassic, upd::Swap::FromClassic}) {
+            int cuts = 0;
+            for (int i = 0; i < 100; ++i) {
+                std::wstring p = fresh(); Put(p, {{sw == upd::Swap::ToClassic ? "ZenClient\\configs\\versions\\config-1.0.ini" : "ZenClient\\configs\\versions\\config-new.ini", "next"}});
+                if (left) Put(p, {{sw == upd::Swap::ToClassic ? "ZenClient\\configs\\versions\\config-new.ini" : "ZenClient\\configs\\versions\\config-1.0.ini", "stale"}});
+                Files was = Snap(p);
+                upd::g_cutAfter = i; bool done = upd::InstallZip(p, z1, "5", &err, true, sw); upd::g_cutAfter = -1;
+                if (done) { CHECK(Slurp(p + L"ZenClient\\config.ini") == "next" && Slurp(p + (sw == upd::Swap::ToClassic ? L"ZenClient\\configs\\versions\\config-new.ini" : L"ZenClient\\configs\\versions\\config-1.0.ini")) == "god=1"); break; }
+                ++cuts; upd::Recover(p); CHECK(Snap(p) == was);
+            }
+            CHECK(cuts > 17);
+        }
+    }
     if (argc > 2) {   // a real (compressed) archive
         std::wstring d = fresh(); std::string z = Slurp(W(argv[2]));
         CHECK(!z.empty() && upd::InstallZip(d, z, "1.0", &err)); printf("  real archive: %s, version %s, %zu entries\n", err.c_str(), Slurp(d + L"update.json").substr(0, 40).c_str(), Snap(d).size());
