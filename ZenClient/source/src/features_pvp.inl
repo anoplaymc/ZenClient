@@ -15,6 +15,7 @@ int phase = PH_Off;
 int mode = GM_Duel;                     // the one being played; g_cfg.pvpMode is the one chosen in the menu
 bool On() { return phase != PH_Off; }
 const GameModeDef& Def() { return kGameModes[mode]; }
+bool Foggy() { return On() && mode == GM_Fog; }
 
 // ---- game side
 void* k_Anim = nullptr;
@@ -88,7 +89,8 @@ const Pref kPrefs[] = {{"Grandpa", 2}, {"Granny", 0}, {"GrannyWP", 0}, {"Diff", 
 // The main menu reads its settings before the next Tick can end the mode: it must see the real ones.
 bool LevelLeft() { return levelScene >= 0 && U::ActiveSceneIndex() != levelScene; }
 bool Forced(Il2CppString* k, int& v) {
-    if (phase == PH_Off || !k || LevelLeft()) return false;
+    if (phase == PH_Off) return co::Forced(k, v);
+    if (!k || LevelLeft()) return false;
     for (auto& p : kPrefs) {
         int n = (int)strlen(p.key);
         if (k->length != n) continue;
@@ -105,9 +107,10 @@ bool Forced(Il2CppString* k, int& v) {
     }
     return false;
 }
-int hk_GetInt1(Il2CppString* k, const MethodInfo* mi) { int v; return Forced(k, v) ? v : o_GetInt1(k, mi); }
-int hk_GetInt2(Il2CppString* k, int def, const MethodInfo* mi) { int v; return Forced(k, v) ? v : o_GetInt2(k, def, mi); }
-void hk_SetInt(Il2CppString* k, int value, const MethodInfo* mi) { int v; if (!Forced(k, v)) o_SetInt(k, value, mi); }
+// INT_MIN: the host has no such setting, so the game takes what it takes without one.
+int hk_GetInt1(Il2CppString* k, const MethodInfo* mi) { int v; return Forced(k, v) ? (v == INT_MIN ? 0 : v) : o_GetInt1(k, mi); }
+int hk_GetInt2(Il2CppString* k, int def, const MethodInfo* mi) { int v; return Forced(k, v) ? (v == INT_MIN ? def : v) : o_GetInt2(k, def, mi); }
+void hk_SetInt(Il2CppString* k, int value, const MethodInfo* mi) { int v; if (!Forced(k, v)) o_SetInt(k, value, mi); else if (phase == PH_Off) co::Wrote(k, value); }
 
 // ---------------------------------------------------------------- hits
 void PlaySound(Il2CppObject* clip, V3 at) {
@@ -164,6 +167,7 @@ void Shot(int i, Il2CppObject* self, const MethodInfo* mi) {
         f.hp = 0;
     }
     o_DeathS[i](self, mi);
+    if (phase == PH_Off) co::Called(i, self);
 }
 template <int I> void hk_DeathS(Il2CppObject* self, const MethodInfo* mi) { Shot(I, self, mi); }
 // In the normal game Grandpa goes to bed at some waypoints; here he just stands for a moment.
@@ -223,13 +227,38 @@ void Off(const char* why) {
 }
 bool PauseAlive() { return pz::selfH && il2::Alive(il2::GcGet(pz::selfH)) && U::FrameCount() - pz::lastFrame <= 10; }
 
+// The game's own last button before the house ("Continue" of the settings): it is the one that calls MainMenu.PlayLoad. OnClickPlay only marks that the settings are open.
+Il2CppObject* PlayButton() {
+    void *ev = il2::Class("UnityEngine.CoreModule.dll", "UnityEngine.Events", "UnityEventBase"), *gr = il2::Class("UnityEngine.CoreModule.dll", "UnityEngine.Events", "PersistentCallGroup"), *pc = il2::Class("UnityEngine.CoreModule.dll", "UnityEngine.Events", "PersistentCall");
+    if (!U::C.Button || !ev || !gr || !pc) return nullptr;
+    const int click = il2::FieldOffset(U::C.Button, "m_OnClick"), group = il2::FieldOffset(ev, "m_PersistentCalls"), calls = il2::FieldOffset(gr, "m_Calls"), name = il2::FieldOffset(pc, "m_MethodName");
+    if (click < 0 || group < 0 || calls < 0 || name < 0) return nullptr;
+    Il2CppArray* a = U::FindAll(U::C.Button);
+    for (int i = 0; i < il2::ArrayLen(a); ++i) {
+        Il2CppObject* b = (Il2CppObject*)a->items[i]; if (!il2::Alive(b)) continue;
+        Il2CppObject *e = il2::At<Il2CppObject*>(b, click), *g = e ? il2::At<Il2CppObject*>(e, group) : nullptr, *list = g ? il2::At<Il2CppObject*>(g, calls) : nullptr;
+        Il2CppArray* c = list ? il2::At<Il2CppArray*>(list, 0x10) : nullptr;                 // List<T>: the items, how many
+        const int n = c ? std::min(il2::At<int>(list, 0x18), (int)il2::ArrayLen(c)) : 0;
+        for (int k = 0; k < n; ++k) if (Il2CppObject* x = (Il2CppObject*)c->items[k]; x && il2::ToUtf8(il2::At<Il2CppString*>(x, name)) == "PlayLoad") return b;
+    }
+    return nullptr;
+}
+bool PressPlay(Il2CppObject* mm, bool plain = false) {      // plain: without the button, only what loads the house
+    const MethodInfo* load = il2::Method(k_MainMenu, "PlayLoad", 0);
+    if (!il2::Alive(mm) || !load) return false;
+    if (Il2CppObject* b = plain ? nullptr : PlayButton()) { LOG("main menu: the button of the game loads the house"); U::ButtonClick(b); return true; }
+    bool ok = false; il2::Invoke(load, mm, nullptr, &ok);
+    LOG("main menu: PlayLoad ok=%d", ok);
+    return ok;
+}
+
 // again: another match of the mode being played, whatever is chosen in the menu now
-void Start(bool again) {
+void Start(bool again, int want = -1) {          // want: GameModeId, -1: the one of the mode tab
     if (!ready) { Toast("Режимы не работают с этой версией игры", TK_Error, TC_Game); return; }
+    if (co::HostOnly()) { Toast("Вы в доме хоста: режим можно начать, когда выйдете из комнаты", TK_Warning, TC_Game); return; }
     Il2CppObject* mm = g_inMenu ? il2::GcGet(g_mainMenuH) : nullptr;
-    const MethodInfo* play = il2::Method(k_MainMenu, "OnClickPlay", 0);
     auto begin = [&](int scene) {
-        if (!again) mode = std::clamp(g_cfg.pvpMode, 0, GM_Count - 1);
+        if (!again) mode = std::clamp(want >= 0 ? want : g_cfg.pvpMode, 0, GM_Count - 1);
         levelScene = scene;
         for (Foe& f : foes) f.lvl = -1;
         Reset(); phase = PH_Loading; loadAt = GetTickCount64();
@@ -241,11 +270,11 @@ void Start(bool again) {
         oldH = il2::ArrayLen(a) > 0 ? il2::GcNew((Il2CppObject*)a->items[0]) : 0;
         begin(U::ActiveSceneIndex());
         pz::after.push_back([] { pz::Do(BA_Restart); });        // the game's own Restart Run: it also ends the pause
-    } else if (il2::Alive(mm) && play) {
+    } else if (il2::Alive(mm)) {
         if (phase == PH_Loading) return;
         il2::GcFree(oldH); oldH = 0;
         begin(-1);
-        il2::Invoke(play, mm, nullptr);
+        if (!PressPlay(mm)) { Off("the menu does not answer"); Toast("Игра не начала загрузку. Нажмите «Играть»", TK_Error, TC_Game); return; }
     } else { Toast("Откройте главное меню или начните забег", TK_Warning, TC_Game); return; }
     LOG("pvp: starting mode %d (level %d, first to %d)", mode, g_cfg.pvpLevel, g_cfg.pvpRounds);
     Publish();
@@ -423,7 +452,7 @@ void Tick(float dt) {
     bool dead = il2::At<bool>(st, off_killed) || il2::At<bool>(st, O.psJump);
     hidden = false;
     for (int off : O.psHide) hidden |= il2::At<bool>(st, off);
-    if (God() || Invis() || Frozen() || g_cfg.fly || g_cfg.noclip || Fast() || g_cfg.timeOn || g_autoMask) cheated |= !over;
+    if (Helped()) cheated |= !over;
     if (dead && !wasDead) {
         hp = 0; dayReady = false;
         if (!over) {

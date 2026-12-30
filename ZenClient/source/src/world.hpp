@@ -110,6 +110,7 @@ struct Shared {
     std::vector<Run> runs;
 };
 extern Shared g_world;
+bool WriteAll(const std::string& path, const std::string& text);      // creates the folder
 std::string Dir();                                             // ...\ZenClient\configs\world\  (updates keep it)
 
 } // namespace world

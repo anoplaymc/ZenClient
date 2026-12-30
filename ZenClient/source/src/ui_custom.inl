@@ -191,7 +191,7 @@ const char* PlaceName(int p) {
     static const char* n[] = {"Авто", "Список", "Внизу", "Всплывашка", "Скрыто"};
     return n[std::clamp(p, 0, 4)];
 }
-bool RuleIsDefault(const CuiElemRule& r) { return r.place == CP_Auto && r.order == 0 && !r.accent && !r.wide && r.label.empty(); }
+bool RuleIsDefault(const CuiElemRule& r) { return r.place == CP_Auto && r.order == 0 && !r.accent && !r.wide && r.label.empty() && !r.native && r.look == CuiLook(); }
 
 // ================================================================== custom UI: presets
 void CuiPreset(int i) {
@@ -226,15 +226,23 @@ void CuiPreset(int i) {
 
 // ================================================================== settings tab
 std::string g_editKey, g_editPageKey;  // element / screen open in the editor
+int g_buttonRun = 0;                   // own button pressed in this frame
+std::string g_ruleOpen;                // row of the element list that is open
+
+void ElementsPage();
+void ButtonsPage();
 
 void TabInterface() {
+    bool native;
+    { std::lock_guard<std::mutex> lk(g_snap.mtx); native = g_snap.uiSuspended; }
+    if (native && Button("cuinat", "Вернуть интерфейс ZenClient", ImVec2(ImGui::GetContentRegionAvail().x, 42 * S), true, F_Semi)) ActionUiNative();
     SectionLabel("ГЛАВНОЕ МЕНЮ");
     ToggleRow("cui", "Кастомный интерфейс",
               "Главное меню игры превращается в современное приложение. Все кнопки, переключатели и настройки игры остаются доступны",
               &g_cfg.customUi);
     ToggleRow("cuipz", "ESC-меню тоже", "Меню паузы во время забега в том же стиле. Работает вместе с кастомным интерфейсом", &g_cfg.cuiPause);
     ToggleRow("cuied", "Режим редактора",
-              "Нажмите на любой элемент меню игры: его можно скрыть, переименовать, выделить, закрепить внизу, поднять выше или убрать во всплывашку",
+              "Нажмите на любой элемент меню игры: его можно скрыть, переименовать, перекрасить, убрать контур, подвинуть или открывать его экран в интерфейсе игры",
               &g_cfg.cuiEdit);
 
     SectionLabel("ГОТОВЫЕ СТИЛИ");
@@ -250,7 +258,7 @@ void TabInterface() {
     }
 
     SectionLabel("НАСТРОЙКИ");
-    SegRow("sub", nullptr, &g_cfg.cuiSubTab, {"Макет", "Фон", "Шапка", "Кнопки", "Экраны", "Анимация", "Правила", "Цвета", "Эффекты"});
+    SegRow("sub", nullptr, &g_cfg.cuiSubTab, {"Макет", "Фон", "Шапка", "Кнопки", "Экраны", "Анимация", "Элементы", "Цвета", "Эффекты", "Свои кнопки"});
     ImGui::Dummy(ImVec2(0, 2 * S));
     Config& c = g_cfg;
     switch (c.cuiSubTab) {
@@ -313,7 +321,8 @@ void TabInterface() {
         SliderRow("gap", "Отступ между кнопками", &c.cuiGap, 0.f, 30.f, "%.0f px");
         SliderRow("rad", "Скругление", &c.cuiRadius, 0.f, 45.f, "%.0f px");
         PctRow("ia", "Непрозрачность кнопок", &c.cuiItemAlpha);
-        SegRow("al", "Текст кнопок", &c.cuiAlign, {"Слева", "По центру"});
+        SegRow("al", "Текст кнопок", &c.cuiAlign, {"Слева", "По центру", "Справа"});
+        ToggleRow("ied", "Контур обычных кнопок", nullptr, &c.cuiItemEdge, true);
         SliderRow("txp", "Отступ текста от края", &c.cuiTextPad, 6.f, 60.f, "%.0f px");
         ToggleRow("arr", "Стрелки справа", nullptr, &c.cuiArrows, true);
         ToggleRow("bar", "Акцентная полоска слева", nullptr, &c.cuiBar, true);
@@ -324,7 +333,18 @@ void TabInterface() {
         SegRow("pp", "Где показывать", &c.cuiPrimaryPlace, {"Закреплена внизу", "Первой в списке", "Как в игре"});
         SegRow("ps", "Стиль", &c.cuiPrimaryStyle, {"Заливка", "Градиент", "Контур", "Неон"});
         SliderRow("ph", "Высота", &c.cuiPrimaryH, 36.f, 110.f, "%.0f px");
+        SegRow("ped", "Контур", &c.cuiPrimaryEdge, {"Как в стиле", "Убрать", "Свой"});
+        if (c.cuiPrimaryEdge == 2) { SliderRow("pew", "Толщина контура", &c.cuiPrimaryEdgeW, 0.5f, 8.f, "%.1f px"); ColorRow("pec", "Цвет контура", c.cuiPrimaryLine); }
+        SegRow("pal", "Текст", &c.cuiPrimaryAlign, {"Авто", "Слева", "По центру", "Справа"});
+        PctRow("ptx", "Размер текста", &c.cuiPrimaryText, 0.6f, 1.8f);
+        PctRow("pwd", "Ширина", &c.cuiPrimaryW, 0.3f, 1.f);
+        if (c.cuiPrimaryW < 0.995f) SegRow("psd", "Сторона", &c.cuiPrimarySide, {"Слева", "По центру", "Справа"});
+        ToggleRow("pro", "Своё скругление", nullptr, &c.cuiPrimaryOwnR, true);
+        if (c.cuiPrimaryOwnR) SliderRow("prr", "Скругление главной кнопки", &c.cuiPrimaryRadius, 0.f, 55.f, "%.0f px");
+        ToggleRow("pgl", "Свечение вокруг под курсором", nullptr, &c.cuiPrimaryGlow, true);
         ToggleRow("pul", "Пульсирующее свечение", nullptr, &c.cuiPulse, true);
+        ToggleRow("pln", "Линия над закреплёнными кнопками", nullptr, &c.cuiLine, true);
+        Note("Отдельную кнопку можно изменить во вкладке «Элементы».", false);
         break;
     case 4:
         SegRow("sm", "Вложенные экраны (после «Играть», «Настройки»…)", &c.cuiSubMode, {"Списком", "Всплывашка", "Шторка снизу", "Панель сбоку"});
@@ -378,6 +398,15 @@ void TabInterface() {
         SectionLabel("РАМКИ");
         SliderRow("bdw", "Толщина рамок", &c.cuiBorderW, 0.f, 4.f, "x%.1f");
         PctRow("bda", "Заметность рамок", &c.cuiBorderA, 0.f, 3.f);
+        ToggleRow("ied", "Контур обычных кнопок", nullptr, &c.cuiItemEdge, true);
+        ToggleRow("bpe", "Рамка панели и всплывашек", nullptr, &c.cuiPanelEdge, true);
+        ToggleRow("btl", "Цветная полоска сверху", nullptr, &c.cuiTopLine, true);
+        ToggleRow("pln", "Линия над закреплёнными кнопками", nullptr, &c.cuiLine, true);
+        {
+            const bool none = !c.cuiItemEdge && !c.cuiPanelEdge && !c.cuiTopLine && !c.cuiLine && c.cuiPrimaryEdge == 1;
+            if (Button("noedge", none ? "Вернуть все контуры" : "Убрать все контуры", ImVec2(230 * S, 36 * S), !none, F_Body)) { c.cuiItemEdge = c.cuiPanelEdge = c.cuiTopLine = c.cuiLine = none; c.cuiPrimaryEdge = none ? 0 : 1; ConfigMarkDirty(); }
+            ImGui::Dummy(ImVec2(0, 6 * S));
+        }
         SectionLabel("НЕПРОЗРАЧНОСТЬ ПО ТИПАМ");
         PctRow("oph", "Шапка", &c.cuiHeaderA, 0.1f, 1.f);
         PctRow("opt", "Текст кнопок", &c.cuiTextA, 0.2f, 1.f);
@@ -386,67 +415,21 @@ void TabInterface() {
         PctRow("opp", "Главная кнопка", &c.cuiPrimaryA, 0.1f, 1.f);
         PctRow("opn", "Подсказка внизу", &c.cuiHintA, 0.f, 1.f);
         break;
-    case 6: {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        float w = ImGui::GetContentRegionAvail().x;
-        const char* info = "Правила создаются в режиме редактора: включите его и нажмите на кнопку или настройку в меню игры или в ESC-меню.";
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float ih = WrappedHeight(F_Small, info, w - 28 * S) + 20 * S;
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + ih), A(Accent(0.08f)), 11 * S);
-        TextWrapped(dl, F_Small, ImVec2(p.x + 14 * S, p.y + 10 * S), C_DIM, info, w - 28 * S);
-        ImGui::Dummy(ImVec2(w, ih + 6 * S));
-        std::string eraseKey;
-        bool erasePage = false;
-        auto ruleRow = [&](const std::string& key, const std::string& name, const std::string& what, bool page) {
-            ImVec2 rp = ImGui::GetCursorScreenPos();
-            float rh = 50 * S;
-            dl->AddRectFilled(rp, ImVec2(rp.x + w, rp.y + rh), A(CardCol()), CardR());
-            dl->PushClipRect(rp, ImVec2(rp.x + w - 110 * S, rp.y + rh), true);
-            Text(dl, F_Semi, ImVec2(rp.x + 14 * S, rp.y + 7 * S), C_TEXT, name.c_str());
-            Text(dl, F_Small, ImVec2(rp.x + 14 * S, rp.y + 27 * S), C_DIM, what.c_str());
-            dl->PopClipRect();
-            ImGui::SetCursorScreenPos(ImVec2(rp.x + w - 100 * S, rp.y + 10 * S));
-            if (Button(("x" + key).c_str(), "Удалить", ImVec2(90 * S, 30 * S), false, F_Small)) { eraseKey = key; erasePage = page; }
-            ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + rh + 6 * S));
-            ImGui::Dummy(ImVec2(w, 0));
-        };
-        if (g_cuiRules.empty() && g_cuiPages.empty()) SectionLabel("ПРАВИЛ ПОКА НЕТ");
-        for (auto& [k, r] : g_cuiRules) {
-            std::string what = std::string(PlaceName(r.place));
-            if (!r.label.empty()) what += "  ·  «" + r.label + "»";
-            if (r.order) what += "  ·  порядок " + std::to_string(r.order);
-            if (r.accent) what += "  ·  акцент";
-            if (r.wide) what += "  ·  широкая";
-            ruleRow(k, r.orig.empty() ? "Элемент" : r.orig, what, false);
-        }
-        static const char* modes[] = {"Списком", "Всплывашка", "Шторка", "Панель сбоку"};
-        for (auto& [k, r] : g_cuiPages) {
-            std::string what = r.mode < 0 ? "Как в настройках" : modes[std::clamp(r.mode, 0, 3)];
-            ruleRow(k, "Экран" + (r.title.empty() ? std::string() : ": " + r.title), what, true);
-        }
-        if (!eraseKey.empty()) {
-            if (erasePage) g_cuiPages.erase(eraseKey); else g_cuiRules.erase(eraseKey);
-            ConfigMarkDirty();
-        }
-        if (!g_cuiRules.empty() || !g_cuiPages.empty()) {
-            ImGui::Dummy(ImVec2(0, 4 * S));
-            if (Button("clrrules", "Удалить все правила", ImVec2(210 * S, 36 * S), false, F_Body)) {
-                g_cuiRules.clear(); g_cuiPages.clear(); ConfigMarkDirty(); Toast("Правила удалены", 0);
-            }
-        }
-        break;
-    }
+    case 6: ElementsPage(); break;
+    case 9: ButtonsPage(); break;
     }
     ImGui::Dummy(ImVec2(0, 8 * S));
-    if (Button("cuireset", "Сбросить всё", ImVec2(230 * S, 36 * S), false, F_Body)) {
+    if (Button("cuireset", Confirming("cuireset") ? "Точно сбросить?" : "Сбросить всё", ImVec2(230 * S, 36 * S), Confirming("cuireset"), F_Body) && ConfirmClick("cuireset")) {
         ThemePushUndo();
         CuiResetSettings();          // all cui_* settings
         g_cuiRules.clear();          // editor: per-element rules
         g_cuiPages.clear();          // editor: per-screen rules
+        g_cuiButtons.clear();
+        g_ruleOpen.clear();
         g_editKey.clear();
         g_editPageKey.clear();
         ConfigMarkDirty();
-        Toast("Кастомный интерфейс сброшен: настройки и правила редактора", 0);
+        Toast("Кастомный интерфейс сброшен: настройки, элементы и свои кнопки", 0);
     }
 }
 
@@ -498,6 +481,8 @@ void CommitPage(const std::vector<UiElem>& snap, int dir) {
     g_moreOpen = false;
 }
 
+size_t HistoryOf(const std::vector<uintptr_t>& ids) { size_t i = 0; while (i < g_pageHistory.size() && Overlap(g_pageHistory[i], ids) < 0.9f) ++i; return i; }
+
 void UpdatePage(const std::vector<UiElem>& snap) {
     auto cur = IdsOf(g_page), next = IdsOf(snap);
     if (snap.empty()) {
@@ -519,6 +504,10 @@ void UpdatePage(const std::vector<UiElem>& snap) {
     if (back) {
         g_pageHistory.pop_back();
         if (!g_titleStack.empty()) g_titleStack.pop_back();
+    } else if (size_t at = HistoryOf(next); at < g_pageHistory.size()) {      // several screens back at once
+        back = true;
+        g_pageHistory.resize(at);
+        if (g_titleStack.size() > at) g_titleStack.resize(at);
     } else {
         g_pageHistory.push_back(cur);
         g_titleStack.push_back(g_lastPress);
@@ -579,6 +568,9 @@ void GoBack() {
 
 // ================================================================== custom UI: classification
 struct ElemView {
+    int own = 0;                     // id of the user's own button
+    bool hasLook = false, native = false;
+    CuiLook look;
     UiElem el;
     std::string key, label;
     int place = CP_List, order = 0, idx = 0;
@@ -586,14 +578,22 @@ struct ElemView {
 };
 struct PageView { std::vector<ElemView> list, pinned, more; };
 
-PageView Classify(const std::vector<UiElem>& page) {
+const char* ButtonLabelOf(int id);
+std::vector<UiElem> OwnElems(const std::vector<UiElem>& page);
+
+// first: the first screen of its menu, the user's own buttons are there.
+PageView Classify(const std::vector<UiElem>& game, bool first = false) {
+    std::vector<UiElem> with;
+    if (first && !g_cuiButtons.empty() && !game.empty()) with = OwnElems(game);
+    const std::vector<UiElem>& page = with.empty() ? game : with;
     PageView pv;
     bool hasPrimary = false, hasBack = false;
     for (auto& e : page) { if (e.kind == UiKind::Button && e.primary) hasPrimary = true; if (e.back) hasBack = true; }
     for (auto& e : page) {
         ElemView v;
         v.el = e;
-        v.key = ElemKey(e);
+        v.own = e.count < 0 ? -e.count : 0;
+        v.key = v.own ? CuiButtonKey(v.own) : ElemKey(e);
         v.primary = e.kind == UiKind::Button && e.primary;
         auto it = g_cuiRules.find(v.key);
         const CuiElemRule* r = it == g_cuiRules.end() ? nullptr : &it->second;
@@ -602,6 +602,8 @@ PageView Classify(const std::vector<UiElem>& page) {
         v.order = r ? r->order : 0;
         v.accent = r && r->accent;
         v.wide = r && r->wide;
+        v.native = r && r->native;
+        if (r && !(r->look == CuiLook())) { v.hasLook = true; v.look = r->look; }
         if (v.place == CP_Auto) {
             if (v.primary) v.place = g_cfg.cuiPrimaryPlace == 0 && !hasBack ? CP_Pinned : CP_List;   // "yes" stays next to "no"
             else if (g_cfg.cuiAutoMore && !g_pauseLook && hasPrimary && e.kind != UiKind::Button) v.place = CP_More;
@@ -619,6 +621,8 @@ PageView Classify(const std::vector<UiElem>& page) {
     std::stable_sort(pv.list.begin(), pv.list.end(), byOrder);
     std::stable_sort(pv.pinned.begin(), pv.pinned.end(), byOrder);
     std::stable_sort(pv.more.begin(), pv.more.end(), byOrder);
+    for (size_t i = 0; i < pv.list.size(); ++i)          // an own button belongs to the group it stands in
+        if (pv.list[i].own) pv.list[i].el.group = i ? pv.list[i - 1].el.group : [&] { for (auto& e : pv.list) if (!e.own) return e.el.group; return std::string(); }();
     return pv;
 }
 
@@ -648,11 +652,51 @@ ImU32 BtnCol(float a, float lighten) {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(c[0] + (1 - c[0]) * k, c[1] + (1 - c[1]) * k, c[2] + (1 - c[2]) * k, a));
 }
 
+// Draws one element with its own look: the settings are replaced while the object lives.
+struct LookSwap {
+    struct Part {
+        int btn, prim, align, edge, palign; float radius, borderW, text, shadow, glow, pradius, itemA; bool arrows, bar, pulse, pglow, pown, on[CC_Count]; float col[CC_Count][3];
+    } s;
+    bool on;
+    static void Copy(Part& p, bool save) {
+        Config& c = g_cfg;
+        auto x = [&](auto& a, auto& b) { if (save) a = b; else b = a; };
+        x(p.btn, c.cuiBtnStyle); x(p.prim, c.cuiPrimaryStyle); x(p.align, c.cuiAlign); x(p.edge, c.cuiPrimaryEdge); x(p.palign, c.cuiPrimaryAlign);
+        x(p.radius, c.cuiRadius); x(p.borderW, c.cuiBorderW); x(p.text, c.cuiTextScale); x(p.shadow, c.cuiItemShadow); x(p.glow, c.cuiGlowK); x(p.pradius, c.cuiPrimaryRadius); x(p.itemA, c.cuiItemAlpha);
+        x(p.arrows, c.cuiArrows); x(p.bar, c.cuiBar); x(p.pulse, c.cuiPulse); x(p.pglow, c.cuiPrimaryGlow); x(p.pown, c.cuiPrimaryOwnR);
+        if (save) { memcpy(p.on, c.cuiColOn, sizeof p.on); memcpy(p.col, c.cuiCol, sizeof p.col); } else { memcpy(c.cuiColOn, p.on, sizeof p.on); memcpy(c.cuiCol, p.col, sizeof p.col); }
+    }
+    LookSwap(const CuiLook& l, bool use) : on(use) {
+        if (!on) return;
+        Copy(s, true);
+        Config& c = g_cfg;
+        if (l.style >= 9) c.cuiPrimaryStyle = l.style - 9; else if (l.style >= 0) c.cuiBtnStyle = l.style;
+        if (l.radius >= 0.f) { if (c.cuiBtnStyle == 3) c.cuiBtnStyle = 0; c.cuiRadius = c.cuiPrimaryRadius = l.radius; c.cuiPrimaryOwnR = true; }
+        else if (l.style == 3) c.cuiPrimaryOwnR = false;
+        if (l.edge) { c.cuiBorderW = 0.f; c.cuiPrimaryEdge = 1; }          // the own outline is drawn over the element
+        if (l.align >= 0) { c.cuiAlign = l.align; c.cuiPrimaryAlign = l.align + 1; }
+        c.cuiTextScale *= l.text;
+        if (l.glow == 0) { c.cuiGlowK = 0.f; c.cuiPulse = c.cuiPrimaryGlow = false; }
+        if (l.glow == 1) { c.cuiGlowK = std::max(c.cuiGlowK, 1.f); c.cuiPulse = c.cuiPrimaryGlow = true; }
+        if (l.shadow >= 0) c.cuiItemShadow = l.shadow ? std::max(c.cuiItemShadow, 0.6f) : 0.f;
+        if (l.arrow >= 0) c.cuiArrows = l.arrow;
+        if (l.bar >= 0) c.cuiBar = l.bar;
+        auto col = [&](int slot, const float* v) { c.cuiColOn[slot] = true; memcpy(c.cuiCol[slot], v, sizeof c.cuiCol[slot]); };
+        if (l.accOn) c.cuiColOn[CC_Primary] = c.cuiColOn[CC_Toggle] = c.cuiColOn[CC_Slider] = false;       // they would win over the accent
+        if (l.fillOn) { col(CC_Button, l.fill); col(CC_Primary, l.fill); c.cuiColOn[CC_Button2] = false; }
+        if (l.textOn) { col(CC_Text, l.textCol); col(CC_PrimaryText, l.textCol); }
+    }
+    ~LookSwap() { if (on) Copy(s, false); }
+    LookSwap(const LookSwap&) = delete;
+    LookSwap& operator=(const LookSwap&) = delete;
+};
+
 // Background of a regular element in the selected style. on = toggle state (accent tint).
 void ItemFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, bool accent, float on = 0.f) {
     float K = CK(), r = ItemRadius(b.y - a.y), ia = g_cfg.cuiItemAlpha;
     int st = g_cfg.cuiBtnStyle;
     bool own = g_cfg.cuiColOn[CC_Button];
+    struct Width { float was = g_cfg.cuiBorderW; Width() { if (!g_cfg.cuiItemEdge) g_cfg.cuiBorderW = 0.f; } ~Width() { g_cfg.cuiBorderW = was; } } width;
     if (g_cfg.cuiItemShadow > 0.01f && st != 4 && st != 8)
         Shadow(dl, a, b, r, 9 * K * g_cfg.cuiShadowSize, g_cfg.cuiItemShadow, Cc(CC_Shadow, IM_COL32_BLACK));
     switch (st) {
@@ -698,18 +742,38 @@ void ItemFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, bool accent, float 
     }
     if (accent) {
         dl->AddRectFilled(a, b, A(Accent(0.10f)), r);
-        dl->AddRect(a, b, A(Accent(0.75f)), r, 0, 1.5f * K);
+        if (g_cfg.cuiBorderW > 0.05f) dl->AddRect(a, b, A(Accent(0.75f)), r, 0, 1.5f * K);
     }
     if (g_cfg.cuiBar && st != 3 && st != 4 && st != 8 && (b.y - a.y) > 20 * K)
         dl->AddRectFilled(ImVec2(a.x, a.y + (b.y - a.y) * 0.24f), ImVec2(a.x + 3 * K * (0.3f + std::max(hv, on)), b.y - (b.y - a.y) * 0.24f),
                           A(Accent(0.4f + 0.6f * std::max(hv, on))), 2 * K);
 }
 // Main call-to-action button frame + label.
-void PrimaryFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, const char* label, ImFont* font) {
+// Label of a button with its icon and second line; font size factor k. align: 0 left, 1 centre, 2 right.
+void ButtonLabel(ImDrawList* dl, ImVec2 a, ImVec2 b, float left, float right, ImFont* font, float k, ImU32 col, const char* label, int align, const CuiLook* look) {
+    float K = CK();
+    ImVec2 ts = TSx(font, k, label), ss(0, 0);
+    const char* sub = look && !look->sub.empty() ? look->sub.c_str() : nullptr;
+    if (sub) ss = TSx(F_Small, k, sub);
+    float iw = look && look->icon > 0 && look->icon < kLookIconCount ? FS(font) * k * 1.55f : 0.f;
+    float bw = iw + std::max(ts.x, ss.x), bh = ts.y + (sub ? ss.y + 1 * K : 0.f);
+    float x = align == 1 ? (a.x + b.x - bw) * 0.5f : align == 2 ? right - bw : left, y = (a.y + b.y - bh) * 0.5f;
+    if (iw > 0.f) DrawIcon(dl, kLookIcons[look->icon], ImVec2(x + FS(font) * k * 0.5f, (a.y + b.y) * 0.5f), FS(font) * k * 0.5f, A(col));
+    auto at = [&](float w) { return x + iw + (align == 1 ? (std::max(ts.x, ss.x) - w) * 0.5f : align == 2 ? std::max(ts.x, ss.x) - w : 0.f); };
+    TXx(dl, font, k, ImVec2(at(ts.x), y), col, label);
+    if (sub) TXx(dl, F_Small, k, ImVec2(at(ss.x), y + ts.y + 1 * K), WithAlpha(col, 0.7f * ImGui::ColorConvertU32ToFloat4(col).w), sub);
+}
+float PrimaryRadius(float h) {
+    if (g_cfg.cuiPrimaryOwnR) return std::min(g_cfg.cuiPrimaryRadius * CK(), h * 0.5f);
+    return g_cfg.cuiBtnStyle == 3 ? h * 0.5f : std::min(g_cfg.cuiRadius * CK(), h * 0.5f);
+}
+void PrimaryFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, const char* label, ImFont* font, const CuiLook* look = nullptr) {
     float K = CK(), h = b.y - a.y;
-    float r = g_cfg.cuiBtnStyle == 3 ? h * 0.5f : std::min(g_cfg.cuiRadius * K, h * 0.5f);
+    float r = PrimaryRadius(h);
+    const bool line = g_cfg.cuiPrimaryEdge == 0 && g_cfg.cuiBorderW > 0.05f;     // the outline of the style itself
     float pulse = g_cfg.cuiPulse ? 0.5f + 0.5f * std::sin(g_time * 2.6f) : 0.f;
-    float glow = std::max(hv, pulse * 0.8f) * g_cfg.cuiGlowK;
+    float glow = (g_cfg.cuiPrimaryGlow ? std::max(hv, pulse * 0.8f) : 0.f) * g_cfg.cuiGlowK;
+    if (g_cfg.cuiPrimaryEdge == 1 && !g_cfg.cuiPulse) glow = 0.f;                // the light under the cursor looks like an outline too
     AccentSwap own(g_cfg.cuiColOn[CC_Primary], g_cfg.cuiCol[CC_Primary]);
     if (g_cfg.cuiItemShadow > 0.01f) Shadow(dl, a, b, r, 9 * K * g_cfg.cuiShadowSize, g_cfg.cuiItemShadow, Cc(CC_Shadow, IM_COL32_BLACK));
     ImU32 tc = OnAccent();
@@ -718,20 +782,20 @@ void PrimaryFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, const char* labe
         if (glow > 0.01f) dl->AddRectFilled(ImVec2(a.x - 4 * K, a.y - 4 * K), ImVec2(b.x + 4 * K, b.y + 4 * K), A(Accent(0.16f * glow)), r + 4 * K);
         ImU32 top = AccentMix(0.22f + 0.12f * hv), bot = AccentMix(-0.32f + 0.1f * hv);
         GradientRect(dl, a, b, A(top), A(bot), r);
-        dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.14f)), r);
+        if (line) dl->AddRect(a, b, A(RGBA(255, 255, 255, 0.14f)), r);
         break;
     }
     case 2:  // outline
         dl->AddRectFilled(a, b, A(Accent(0.08f + 0.12f * hv)), r);
-        dl->AddRect(a, b, A(Accent(0.95f)), r, 0, 2 * K);
+        if (line) dl->AddRect(a, b, A(Accent(0.95f)), r, 0, 2 * K);
         if (glow > 0.01f) dl->AddRect(ImVec2(a.x - 3 * K, a.y - 3 * K), ImVec2(b.x + 3 * K, b.y + 3 * K), A(Accent(0.25f * glow)), r + 3 * K, 0, 2 * K);
         tc = AccentMix(0.35f);
         break;
     case 3:  // neon
-        for (int i = 4; i >= 1; --i)
+        for (int i = 4; i >= 1 && g_cfg.cuiPrimaryGlow; --i)
             dl->AddRectFilled(ImVec2(a.x - i * 3 * K, a.y - i * 3 * K), ImVec2(b.x + i * 3 * K, b.y + i * 3 * K), A(Accent(0.035f * std::min(3.f, g_cfg.cuiGlowK) * (1.f + glow * 1.5f))), r + i * 3 * K);
         dl->AddRectFilled(a, b, A(RGBA(8, 9, 12, 0.92f)), r);
-        dl->AddRect(a, b, A(AccentMix(0.15f * hv)), r, 0, 2 * K);
+        if (line) dl->AddRect(a, b, A(AccentMix(0.15f * hv)), r, 0, 2 * K);
         tc = AccentMix(0.5f);
         break;
     default:  // fill
@@ -740,9 +804,10 @@ void PrimaryFrame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hv, const char* labe
         GradientRect(dl, a, b, A(RGBA(255, 255, 255, 0.13f + 0.06f * hv)), A(RGBA(255, 255, 255, 0.f)), r);
         break;
     }
-    ImVec2 ts = TSl(font, label);
-    float x = g_cfg.cuiAlign == 0 && g_cfg.cuiPrimaryPlace == 2 ? a.x + (g_cfg.cuiTextPad + 2) * K : (a.x + b.x - ts.x) * 0.5f;
-    TXx(dl, font, g_cfg.cuiTextScale, ImVec2(x, (a.y + b.y - ts.y) * 0.5f), Cc(CC_PrimaryText, tc), label);
+    if (g_cfg.cuiPrimaryEdge == 2) dl->AddRect(a, b, A(Col3(g_cfg.cuiPrimaryLine, 0.85f + 0.15f * hv)), r, 0, g_cfg.cuiPrimaryEdgeW * K);
+    const float pad = (g_cfg.cuiTextPad + 2) * K;
+    const int al = g_cfg.cuiPrimaryAlign ? g_cfg.cuiPrimaryAlign - 1 : g_cfg.cuiAlign == 0 && g_cfg.cuiPrimaryPlace == 2 ? 0 : 1;
+    ButtonLabel(dl, a, b, a.x + pad, b.x - pad, font, g_cfg.cuiTextScale * g_cfg.cuiPrimaryText, Cc(CC_PrimaryText, tc), label, al, look);
 }
 
 void SwitchK(ImDrawList* dl, ImVec2 p, float t, float hover) {
@@ -757,12 +822,29 @@ void SwitchK(ImDrawList* dl, ImVec2 p, float t, float hover) {
 // ================================================================== custom UI: editor
 const ImGuiID kEditPopup = 0x5a43e001, kPagePopup = 0x5a43e002;
 UiElem g_editEl{};
+ImVec2 g_editA, g_editB;         // the element the editor was opened for
 bool g_editWasOpen = false, g_pageEdWasOpen = false;
 
 void OpenEditor(const ElemView& v) {
     g_editKey = v.key;
     g_editEl = v.el;
+    g_editA = ImGui::GetItemRectMin(); g_editB = ImGui::GetItemRectMax();
     ImGui::OpenPopupEx(kEditPopup);
+}
+
+#include "ui_buttons.inl"
+
+const char* ButtonLabelOf(int id) { static std::string s; const CuiButton* b = FindButton(id); s = b ? ButtonName(*b) : ""; return s.c_str(); }
+// The screen with the user's own buttons after the game's elements; count = -id marks them.
+std::vector<UiElem> OwnElems(const std::vector<UiElem>& page) {
+    std::vector<UiElem> o = page;
+    for (auto& b : g_cuiButtons) {
+        if (!ButtonHere(b, g_pauseLook)) continue;
+        UiElem e{};
+        e.kind = UiKind::Button; e.id = ~(uintptr_t)0xFFFF + (uintptr_t)b.id; e.count = -b.id; e.label = ButtonLabelOf(b.id);
+        o.push_back(std::move(e));
+    }
+    return o;
 }
 
 bool g_interactive = true;   // element presses are executed (false for stale/blocked content)
@@ -771,6 +853,7 @@ bool Act(bool pressed, const ElemView& v) {
     if (!pressed || !g_interactive || g_pageAnim < 0.5f) return false;
     if (g_cfg.cuiEdit) { OpenEditor(v); return false; }
     if (!v.el.enabled) return false;
+    if (v.own) { g_buttonRun = v.own; return false; }
     if (v.el.kind == UiKind::Button) g_lastPress = v.label;
     return true;
 }
@@ -797,30 +880,39 @@ void DrawElemEditor() {
     }
     g_editWasOpen = true;
     float sa = g_alpha; g_alpha = 1.f;
-    ImGui::SetNextWindowSizeConstraints(ImVec2(460 * S, 0), ImVec2(460 * S, FLT_MAX));
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float pw = std::min(460 * S, disp.x - 16 * S);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(pw, 0), ImVec2(pw, disp.y * 0.86f));
+    // beside the element, so that every change is seen at once
+    float ex = g_editB.x + 18 * S + pw <= disp.x - 8 * S ? g_editB.x + 18 * S : g_editA.x - 18 * S - pw >= 8 * S ? g_editA.x - 18 * S - pw : disp.x - pw - 8 * S;
+    ImGui::SetNextWindowPos(ImVec2(std::max(8 * S, ex), disp.y * 0.07f), ImGuiCond_Always);
     PopupStyleBegin();
     if (ImGui::BeginPopupEx(kEditPopup, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+        int dropOwn = 0;
         CuiElemRule& r = g_cuiRules[g_editKey];
+        const int own = ButtonOfKey(g_editKey);
         r.orig = g_editEl.label;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         static const char* kinds[] = {"Кнопка", "Переключатель", "Ползунок", "Список"};
         ImVec2 p = ImGui::GetCursorScreenPos();
-        Text(dl, F_Small, p, Accent(), (std::string("РЕДАКТОР  ·  ") + kinds[(int)g_editEl.kind]).c_str());
-        Text(dl, F_Title, ImVec2(p.x, p.y + 18 * S), C_TEXT, g_editEl.label.empty() ? "Без названия" : g_editEl.label.c_str());
+        Text(dl, F_Small, p, Accent(), (std::string("РЕДАКТОР  ·  ") + (own ? "Своя кнопка" : kinds[(int)g_editEl.kind])).c_str());
+        const std::string title = own ? ButtonLabelOf(own) : g_editEl.label.empty() ? "Без названия" : g_editEl.label;
+        dl->PushClipRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + 50 * S), true);
+        Text(dl, F_Title, ImVec2(p.x, p.y + 18 * S), C_TEXT, title.c_str());
+        dl->PopClipRect();
         ImGui::Dummy(ImVec2(0, 50 * S));
-        SegRow("pl", "Где показывать", &r.place, {"Авто", "Список", "Внизу", "Всплывашка", "Скрыть"});
-        TextRow("lb", "Своё название", &r.label, g_editEl.label.c_str());
-        IntSliderRow("ord", "Порядок (меньше — выше)", &r.order, -10, 10);
-        ToggleRow("acc", "Выделить акцентом", nullptr, &r.accent, true);
-        ToggleRow("wd", "Во всю ширину (для сетки)", nullptr, &r.wide, true);
+        RuleRows(r, g_editEl.kind, g_editEl.label, own);
         ImGui::Dummy(ImVec2(0, 6 * S));
         float w = ImGui::GetContentRegionAvail().x, bw = (w - 16 * S) / 3;
-        if (Button("run", "Нажать в игре", ImVec2(bw, 38 * S), false, F_Body)) {
+        if (own) {
+            if (Button("bdel", Confirming("bdel") ? "Точно?" : "Удалить", ImVec2(bw, 38 * S), Confirming("bdel"), F_Body) && ConfirmClick("bdel")) { dropOwn = own; ImGui::CloseCurrentPopup(); }
+        } else if (Button("run", "Нажать в игре", ImVec2(bw, 38 * S), false, F_Body)) {
             // use the live element (handles of older snapshots are released)
             for (auto& el : g_page)
                 if (ElemKey(el) == g_editKey) {
                     g_lastPress = r.label.empty() ? el.label : r.label;
-                    ActionUiPress(el);
+                    UiElem c = el; c.native = r.native;
+                    ActionUiPress(c);
                     break;
                 }
             ImGui::CloseCurrentPopup();
@@ -829,6 +921,7 @@ void DrawElemEditor() {
         if (Button("rst", "Сбросить", ImVec2(bw, 38 * S), false, F_Body)) { std::string o = r.orig; r = CuiElemRule{}; r.orig = o; }
         ImGui::SameLine(0, 8 * S);
         if (Button("ok", "Готово", ImVec2(bw, 38 * S), true, F_Body)) ImGui::CloseCurrentPopup();
+        if (dropOwn) { RemoveButton(dropOwn); g_editKey.clear(); }
         ImGui::EndPopup();
     }
     PopupStyleEnd();
@@ -869,17 +962,32 @@ void DrawPageEditor() {
 }
 
 // ================================================================== custom UI: elements
+bool AsPrimary(const ElemView& v, bool pinned) {       // drawn like the main button
+    if (v.el.kind != UiKind::Button) return false;
+    return v.look.style >= 9 || (v.look.style < 0 && (pinned || v.primary));
+}
+int OwnAct(const ElemView& v) { const CuiButton* b = v.own ? FindButton(v.own) : nullptr; return b ? b->act : -1; }
 float ElemH(const ElemView& v, bool pinned) {
     float K = CK();
-    if (v.el.kind == UiKind::Button && (pinned || v.primary)) return g_cfg.cuiPrimaryH * K;
-    if (v.el.kind == UiKind::Slider) return std::max(g_cfg.cuiItemH, 54.f) * K;
-    return g_cfg.cuiItemH * K;
+    if (v.own) if (int act = OwnAct(v); act >= CA_Text) return act == CA_Line ? 14 * K : FS(F_Semi) * g_cfg.cuiTextScale * v.look.text + 10 * K;
+    if (v.look.height > 0.f) return v.look.height * K;
+    float h = v.el.kind == UiKind::Button && (pinned || v.primary) ? g_cfg.cuiPrimaryH * K : v.el.kind == UiKind::Slider ? std::max(g_cfg.cuiItemH, 54.f) * K : g_cfg.cuiItemH * K;
+    if (!v.look.sub.empty()) h = std::max(h, (FS(F_Title) + FS(F_Small)) * g_cfg.cuiTextScale * v.look.text + 20 * K);
+    return h;
 }
 
 // Draws one element at p (screen) with width w. Handles presses, overrides and the editor.
 void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
     float K = CK();
     const UiElem& el = v.el;
+    const bool prim = AsPrimary(v, pinned);
+    {   // a narrow element stands at one side of its place
+        const bool all = prim && !v.hasLook;
+        const float k = all ? g_cfg.cuiPrimaryW : v.look.width; const int side = all ? g_cfg.cuiPrimarySide : v.look.side;
+        p.x += w * (1.f - k) * 0.5f * side; w *= k;
+    }
+    LookSwap lookSwap(v.look, v.hasLook);
+    AccentSwap lookAcc(v.look.accOn, v.look.acc);
     ImGui::PushID(reinterpret_cast<void*>(el.id));
     // items that appear inside an already visible screen fade in
     ImGuiID apId = ImGui::GetID("##appear");
@@ -896,7 +1004,7 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
     if (g_cfg.cuiPageAnim == 0) off.x = (1 - st) * 18 * K * (float)g_pageDir;
     else if (g_cfg.cuiPageAnim == 1) off.y = (1 - st) * 16 * K;
     float sa = g_alpha;
-    float typeA = el.kind == UiKind::Toggle ? g_cfg.cuiToggleA : el.kind == UiKind::Slider ? g_cfg.cuiSliderA : (pinned || v.primary) && el.kind == UiKind::Button ? g_cfg.cuiPrimaryA : 1.f;
+    float typeA = v.look.alpha * (el.kind == UiKind::Toggle ? g_cfg.cuiToggleA : el.kind == UiKind::Slider ? g_cfg.cuiSliderA : (pinned || v.primary) && el.kind == UiKind::Button ? g_cfg.cuiPrimaryA : 1.f);
     g_alpha = sa * ap * st * typeA * (v.hidden ? 0.4f : 1.f) * (el.enabled ? 1.f : 0.5f);
     int kindSlot = el.kind == UiKind::Toggle ? CC_Toggle : CC_Slider;
     AccentSwap ownCol((el.kind == UiKind::Toggle || el.kind == UiKind::Slider) && g_cfg.cuiColOn[kindSlot], g_cfg.cuiCol[kindSlot]);
@@ -914,19 +1022,29 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
     if (v.hidden) { hiddenLabel = v.label + "  (скрыто)"; label = hiddenLabel.c_str(); }
     float hvOut = 0.f;
 
-    if (el.kind == UiKind::Button) {
+    const int deco = v.own ? OwnAct(v) : -1;
+    if (deco >= CA_Text) {          // a text or a line of the user
+        bool pressed = edit && ImGui::InvisibleButton("##btn", ImVec2(w, h));
+        if (edit) hvOut = Anim(ImGui::GetID("hv"), ImGui::IsItemHovered() ? 1.f : 0.f, 15.f);
+        const float cy = (a.y + b.y) * 0.5f;
+        if (deco == CA_Line) dl->AddRectFilled(ImVec2(a.x, cy - std::max(1.f, 0.75f * K)), ImVec2(b.x, cy + std::max(1.f, 0.75f * K)), A(v.look.edgeOn ? Col3(v.look.edgeCol) : Cc(CC_Border, RGBA(255, 255, 255, 0.12f))));
+        else ButtonLabel(dl, a, b, a.x + 4 * K, b.x - 4 * K, F_Semi, g_cfg.cuiTextScale, Cc(CC_Group, v.look.textOn ? Col3(v.look.textCol) : C_DIM), label, g_cfg.cuiAlign, nullptr);
+        Act(pressed, v);
+    } else if (el.kind == UiKind::Button) {
         bool pressed = ImGui::InvisibleButton("##btn", ImVec2(w, h));
         float hv = Anim(ImGui::GetID("hv"), ImGui::IsItemHovered() ? 1.f : 0.f, 15.f);
         float pr = Anim(ImGui::GetID("pr"), ImGui::IsItemActive() ? 1.f : 0.f, 30.f);
         hvOut = hv;
         ImVec2 aa(a.x + pr * 2 * K, a.y + pr * 1 * K), bb(b.x - pr * 2 * K, b.y - pr * 1 * K);
-        if (pinned || v.primary) {
-            PrimaryFrame(dl, aa, bb, hv, label, F_Title);
-            if (v.accent) dl->AddRect(aa, bb, A(RGBA(255, 255, 255, 0.6f)), ItemRadius(h), 0, 1.5f * K);
+        if (prim) {
+            PrimaryFrame(dl, aa, bb, hv, label, F_Title, v.hasLook ? &v.look : nullptr);
+            if (v.accent && g_cfg.cuiPrimaryEdge != 1) dl->AddRect(aa, bb, A(RGBA(255, 255, 255, 0.6f)), PrimaryRadius(h), 0, 1.5f * K);
         } else {
+            if (v.look.glow == 1) for (int i = 3; i >= 1; --i) dl->AddRectFilled(ImVec2(aa.x - i * 3 * K, aa.y - i * 3 * K), ImVec2(bb.x + i * 3 * K, bb.y + i * 3 * K), A(Accent(0.05f * (1.f + hv))), ItemRadius(h) + i * 3 * K);
             ItemFrame(dl, aa, bb, hv, v.accent);
             ImVec2 ts = TSl(F_Semi, label);
             float shift = g_cfg.cuiHoverShift ? hv * 8 * K : 0.f;
+            const bool parts = v.look.icon > 0 || !v.look.sub.empty();      // more than the name alone
             float tx = g_cfg.cuiAlign == 0 ? aa.x + tp + shift : (aa.x + bb.x - ts.x) * 0.5f;
             float ty = (aa.y + bb.y - ts.y) * 0.5f;
             float right = bb.x - (g_cfg.cuiArrows ? 30 * K : 6 * K);
@@ -935,14 +1053,17 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
                 right -= ns.x + 12 * K;
                 TXx(dl, F_Semi, g_cfg.cuiTextScale, ImVec2(right + 4 * K, (aa.y + bb.y - ns.y) * 0.5f), Accent(), el.note.c_str());
             }
+            if (g_cfg.cuiAlign == 2) tx = right - ts.x - (g_cfg.cuiArrows ? 4 * K : tp - 6 * K);
             dl->PushClipRect(aa, ImVec2(right, bb.y), true);
-            TXl(dl, F_Semi, ImVec2(tx, ty), LerpCol(RGBA(220, 224, 232), C_TEXT, hv), label);
+            ImU32 lc = LerpCol(RGBA(220, 224, 232), C_TEXT, hv);
+            if (parts) ButtonLabel(dl, aa, bb, aa.x + tp + shift, right - (g_cfg.cuiArrows ? 4 * K : tp - 6 * K), F_Semi, g_cfg.cuiTextScale, WithAlpha(Cc(CC_Text, lc), g_cfg.cuiTextA), label, g_cfg.cuiAlign, &v.look);
+            else TXl(dl, F_Semi, ImVec2(tx, ty), lc, label);
             dl->PopClipRect();
-            if (g_cfg.cuiBtnStyle == 4 && hv > 0.01f)
+            if (g_cfg.cuiBtnStyle == 4 && hv > 0.01f && !parts)
                 dl->AddRectFilled(ImVec2(tx, ty + ts.y + 3 * K), ImVec2(tx + ts.x * hv, ty + ts.y + 5 * K), A(Accent(hv)), 1 * K);
             if (g_cfg.cuiArrows) DrawIcon(dl, IC_ARROW, ImVec2(bb.x - 22 * K + hv * 4 * K, (aa.y + bb.y) * 0.5f), 9 * K, A(LerpCol(C_FAINT, Accent(), hv)));
         }
-        if (Act(pressed, v)) ActionUiPress(el);
+        if (Act(pressed, v)) { UiElem c = el; c.native = v.native; ActionUiPress(c); }
     } else if (el.kind == UiKind::Toggle) {
         bool on = el.on;
         if (ov != g_uiOv.end()) { if (ov->second.on == el.on && ov->second.ttl < 0.9f) g_uiOv.erase(ov); else on = ov->second.on; }
@@ -953,7 +1074,7 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
         ItemFrame(dl, a, b, hv, v.accent, t);
         float swX = b.x - 18 * K - 40 * K;
         ImVec2 ts = TSl(F_Semi, label);
-        float tx = g_cfg.cuiAlign == 0 || w < 200 * K ? a.x + tp : (a.x + swX - ts.x) * 0.5f;
+        float tx = g_cfg.cuiAlign == 0 || w < 200 * K ? a.x + tp : g_cfg.cuiAlign == 2 ? swX - 14 * K - ts.x : (a.x + swX - ts.x) * 0.5f;
         dl->PushClipRect(a, ImVec2(swX - 6 * K, b.y), true);
         TXl(dl, F_Semi, ImVec2(tx, (a.y + b.y - ts.y) * 0.5f), LerpCol(RGBA(214, 218, 226), C_TEXT, std::max(t, hv)), label);
         dl->PopClipRect();
@@ -1049,13 +1170,18 @@ void DrawElem(ElemView& v, ImVec2 p, float w, bool pinned) {
             stepBtn("##next", nextP, 1);
         }
     }
+    if (v.look.edge == 2 && deco < CA_Text) {
+        const float r = prim ? PrimaryRadius(h) : ItemRadius(h), ew = v.look.edgeW * K;
+        ImU32 ec = v.look.edgeOn ? Col3(v.look.edgeCol) : Accent();
+        dl->AddRect(a, b, A(WithAlpha(ec, 0.8f + 0.2f * hvOut)), r, 0, ew);
+    }
     if (edit) {
         float r = ItemRadius(h);
         dl->AddRect(ImVec2(a.x - 2 * K, a.y - 2 * K), ImVec2(b.x + 2 * K, b.y + 2 * K), A(Accent(0.25f + 0.5f * hvOut)), r + 2 * K, 0, 1.2f * K);
         auto it = g_cuiRules.find(v.key);
         if (it != g_cuiRules.end() && !RuleIsDefault(it->second)) {
             const char* tag = PlaceName(it->second.place);
-            if (it->second.place == CP_Auto) tag = "Изменено";
+            if (it->second.place == CP_Auto) tag = it->second.native ? "Вид игры" : "Изменено";
             ImVec2 ts = TextSize(F_Small, tag);
             ImVec2 ta(b.x - ts.x - 14 * S, a.y - ts.y * 0.5f - 3 * S), tb(b.x - 4 * S, a.y + ts.y * 0.5f + 3 * S);
             dl->AddRectFilled(ta, tb, A(Accent()), 6 * S);
@@ -1156,8 +1282,9 @@ float LayoutList(std::vector<ElemView>& v, float w, int& idx, bool allowGroups =
             }
         }
         e.idx = idx++;
+        if (e.look.gap > 0.f) { flush(); y += e.look.gap * K; }
         float h = ElemH(e, false);
-        bool wide = cols == 1 || e.wide || e.el.kind == UiKind::Slider || e.el.kind == UiKind::Dropdown || e.primary;
+        bool wide = cols == 1 || e.wide || e.el.kind == UiKind::Slider || e.el.kind == UiKind::Dropdown || e.primary || (e.own && OwnAct(e) >= CA_Text);
         if (wide) {
             flush();
             DrawElem(e, ImVec2(p0.x, y), w, false);
@@ -1178,7 +1305,7 @@ float LayoutList(std::vector<ElemView>& v, float w, int& idx, bool allowGroups =
 // Pinned (footer) elements; the first row gets a square "More" button when needed.
 float PinnedHeight(const std::vector<ElemView>& pins, bool moreRow) {
     float K = CK(), gap = g_cfg.cuiGap * K + 3 * K, h = 0;
-    for (auto& e : pins) h += ElemH(e, true) + gap;
+    for (auto& e : pins) h += ElemH(e, true) + gap + e.look.gap * K;
     if (pins.empty() && moreRow) h += g_cfg.cuiItemH * K + gap;
     return h;
 }
@@ -1187,6 +1314,7 @@ void DrawPinned(std::vector<ElemView>& pins, ImVec2 p, float w, int moreCount, i
     for (size_t i = 0; i < pins.size(); ++i) {
         float h = ElemH(pins[i], true);
         float ew = w;
+        y += pins[i].look.gap * K;
         if (i == 0 && moreCount > 0) {
             ew = w - h - gap;
             DrawMoreButton(ImVec2(p.x + ew + gap, y), h, h, moreCount);
@@ -1266,8 +1394,8 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
         g_alpha = uiAlpha * alpha;
         CuiShadow(dl, a, b, R, 24 * S, 0.8f);
         Panel(dl, a, b, PanelCol(std::max(0.96f, g_cfg.cuiPanelAlpha), 0.035f), R, glass, rf);
-        dl->AddRectFilledMultiColor(ImVec2(a.x + R, a.y), ImVec2(b.x - R, a.y + 2 * S), A(Accent(0.f)), A(Accent(0.9f)), A(Accent(0.9f)), A(Accent(0.f)));
-        CuiBorder(dl, a, b, RGBA(255, 255, 255, 0.08f), 0, 0.f, R, 1.f, rf);
+        if (g_cfg.cuiTopLine) dl->AddRectFilledMultiColor(ImVec2(a.x + R, a.y), ImVec2(b.x - R, a.y + 2 * S), A(Accent(0.f)), A(Accent(0.9f)), A(Accent(0.9f)), A(Accent(0.f)));
+        if (g_cfg.cuiPanelEdge) CuiBorder(dl, a, b, RGBA(255, 255, 255, 0.08f), 0, 0.f, R, 1.f, rf);
         if (P.mode == 2) dl->AddRectFilled(ImVec2((a.x + b.x) * 0.5f - 22 * S, a.y + 8 * S), ImVec2((a.x + b.x) * 0.5f + 22 * S, a.y + 12 * S), A(RGBA(255, 255, 255, 0.2f)), 2 * S);
         g_alpha = sa;
     }
@@ -1339,7 +1467,7 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
         }
         if (!primTop && hasFoot) {
             if (!P.view.list.empty()) {
-                dl->AddLine(ImVec2(o.x + pad, y + 5 * K), ImVec2(o.x + pad + w, y + 5 * K), A(RGBA(255, 255, 255, 0.06f)));
+                if (g_cfg.cuiLine) dl->AddLine(ImVec2(o.x + pad, y + 5 * K), ImVec2(o.x + pad + w, y + 5 * K), A(RGBA(255, 255, 255, 0.06f)));
                 y += 12 * K;
             } else y += 12 * K;
             DrawPinned(P.view.pinned, ImVec2(o.x + pad + pageOff, y + pageOffY), w, moreN, idx);
@@ -1359,7 +1487,8 @@ void DrawPopup(CuiPopup& P, ImVec2 disp, float uiAlpha, F onClose) {
 
 // ================================================================== custom UI: main
 void DrawCustomUi(ImVec2 disp) {
-    bool inMenu, pause;
+    bool inMenu, pause, away;          // away: a screen of the main menu is shown in the game's own look
+    static bool wasAway = false;
     std::vector<UiElem> snap;
     std::vector<std::string> texts;
     float coins;
@@ -1369,13 +1498,19 @@ void DrawCustomUi(ImVec2 disp) {
         std::lock_guard<std::mutex> lk(g_snap.mtx);
         pause = g_snap.inPause;
         inMenu = (g_snap.inMainMenu && !g_snap.uiSuspended) || pause;
+        away = g_snap.inMainMenu && g_snap.uiSuspended && !pause;
         snap = g_snap.ui;
         texts = g_snap.uiTexts;
         day = g_snap.day; dayMax = g_snap.dayMax;
         coins = g_snap.coins;
     }
     bool want = g_cfg.customUi && inMenu;
-    if (want && (!g_wasInCustom || pause != g_pauseLook)) {
+    if (away) wasAway = true; else if (!want) wasAway = false;
+    // back from there: the way to this screen is still known, unless the menu is another one now
+    const bool known = want && wasAway && !g_pauseLook && !g_page.empty() && (Overlap(IdsOf(g_page), IdsOf(snap)) >= 0.5f || HistoryOf(IdsOf(snap)) < g_pageHistory.size());
+    if (want) wasAway = false;
+    if (known && !g_wasInCustom) { g_escBackRequest = false; g_uiOv.clear(); g_pendingIds.clear(); g_emptyTime = 0.f; g_moreOpen = false; }
+    else if (want && (!g_wasInCustom || pause != g_pauseLook)) {
         g_pauseLook = pause; g_escBackRequest = false; g_pageTexts.clear(); g_rootTexts.clear();
         g_page.clear(); g_pageHistory.clear(); g_titleStack.clear(); g_uiOv.clear(); g_pendingIds.clear();
         g_rootCopy.clear(); g_emptyTime = 0.f; g_moreOpen = false;
@@ -1423,8 +1558,8 @@ void DrawCustomUi(ImVec2 disp) {
     if (pageTitle.empty() && !g_titleStack.empty()) pageTitle = g_titleStack.back();
     if (pageTitle.empty()) pageTitle = g_pauseLook ? "Пауза" : "Настройки";
     bool subPopup = pmode > 0;
-    PageView cur = Classify(g_page);
-    PageView panel = subPopup ? Classify(g_rootCopy) : cur;
+    PageView cur = Classify(g_page, depth == 0);
+    PageView panel = subPopup ? Classify(g_rootCopy, true) : cur;
     if (want && subPopup) { g_subPop.open = true; g_subPop.view = cur; g_subPop.texts = g_pageTexts; g_subPop.mode = pmode; g_subPop.title = pageTitle; g_subPop.isMore = false; }
     else g_subPop.open = false;
     if (g_moreOpen && (!want || cur.more.empty())) g_moreOpen = false;
@@ -1490,8 +1625,8 @@ void DrawCustomUi(ImVec2 disp) {
                 float gy = ca.y + (cb.y - ca.y) * 0.55f;
                 GradientRect(dl, ImVec2(ca.x, gy), cb, A(Accent(0.f)), A(Accent(std::min(1.f, c.cuiGlow * c.cuiGlowK))), R, ImDrawFlags_RoundCornersBottom);
             }
-            CuiBorder(dl, ca, cb, RGBA(255, 255, 255, c.cuiBg == 2 ? 0.14f : 0.07f), 0, 0.f, R, 1.f);
-            dl->AddRectFilledMultiColor(ImVec2(ca.x + R, ca.y), ImVec2(cb.x - R, ca.y + 2 * S), A(Accent(0.f)), A(Accent(0.8f)), A(Accent(0.8f)), A(Accent(0.f)));
+            if (c.cuiPanelEdge) CuiBorder(dl, ca, cb, RGBA(255, 255, 255, c.cuiBg == 2 ? 0.14f : 0.07f), 0, 0.f, R, 1.f);
+            if (c.cuiTopLine) dl->AddRectFilledMultiColor(ImVec2(ca.x + R, ca.y), ImVec2(cb.x - R, ca.y + 2 * S), A(Accent(0.f)), A(Accent(0.8f)), A(Accent(0.8f)), A(Accent(0.f)));
         }
     } else {
         float sx0 = px0 + slide, sx1 = px1 + slide;
@@ -1518,14 +1653,14 @@ void DrawCustomUi(ImVec2 disp) {
         }
         case 1:
             dl->AddRectFilled(ImVec2(sx0, 0), ImVec2(sx1, disp.y), A(solid));
-            if (c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(RGBA(255, 255, 255, 0.07f)));
-            if (c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.07f)));
+            if (c.cuiPanelEdge && c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(RGBA(255, 255, 255, 0.07f)));
+            if (c.cuiPanelEdge && c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.07f)));
             break;
         case 2:
             Panel(dl, ImVec2(sx0, 0), ImVec2(sx1, disp.y), PanelCol(c.cuiPanelAlpha * 0.55f, 0.08f), 0.f, glass);
             dl->AddRectFilledMultiColor(ImVec2(sx0, 0), ImVec2(sx1, disp.y * 0.4f), A(RGBA(255, 255, 255, 0.04f)), A(RGBA(255, 255, 255, 0.04f)), A(RGBA(255, 255, 255, 0.f)), A(RGBA(255, 255, 255, 0.f)));
-            if (c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(RGBA(255, 255, 255, 0.14f)));
-            if (c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.14f)));
+            if (c.cuiPanelEdge && c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(RGBA(255, 255, 255, 0.14f)));
+            if (c.cuiPanelEdge && c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(RGBA(255, 255, 255, 0.14f)));
             break;
         case 4:
         case 5:
@@ -1534,8 +1669,8 @@ void DrawCustomUi(ImVec2 disp) {
                 dl->AddRectFilled(ImVec2(sx0, 0), ImVec2(sx1, disp.y), A(solid));
                 Aurora(dl, ImVec2(sx0, 0), ImVec2(sx1, disp.y), c.cuiPanelAlpha, false);
             }
-            if (c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(Cc(CC_Border, RGBA(255, 255, 255, 0.10f))));
-            if (c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(Cc(CC_Border, RGBA(255, 255, 255, 0.10f))));
+            if (c.cuiPanelEdge && c.cuiLayout != 0) dl->AddLine(ImVec2(sx0, 0), ImVec2(sx0, disp.y), A(Cc(CC_Border, RGBA(255, 255, 255, 0.10f))));
+            if (c.cuiPanelEdge && c.cuiLayout != 1) dl->AddLine(ImVec2(sx1, 0), ImVec2(sx1, disp.y), A(Cc(CC_Border, RGBA(255, 255, 255, 0.10f))));
             break;
         default: break;
         }
@@ -1653,7 +1788,7 @@ void DrawCustomUi(ImVec2 disp) {
     if (!panel.pinned.empty() || moreN > 0 || footerShown > 1.f) {
         float fy = bottomY - footerShown + 10 * K;
         float ft = footerH > 0 ? std::clamp(footerShown / std::max(footerH, 1.f), 0.f, 1.f) : 0.f;
-        dl->AddLine(ImVec2(x0, fy - 6 * K), ImVec2(x0 + listW, fy - 6 * K), A(RGBA(255, 255, 255, 0.06f * ft)));
+        if (c.cuiLine) dl->AddLine(ImVec2(x0, fy - 6 * K), ImVec2(x0 + listW, fy - 6 * K), A(RGBA(255, 255, 255, 0.06f * ft)));
         float s2 = g_alpha; g_alpha = pageAlpha * ft;
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(pageAlpha * ft, 0.001f));
         DrawPinned(panel.pinned, ImVec2(x0 + pageOff, fy + pageOffY), listW, moreN, idx);
@@ -1676,13 +1811,14 @@ void DrawCustomUi(ImVec2 disp) {
     DrawPopup(g_morePop, disp, e, [] { g_moreOpen = false; });
 
     // ---- editor bar
+    bool newOwn = false;
     float edT = Anim("##cuiedbar", c.cuiEdit && want ? 1.f : 0.f, 12.f);
     if (edT > 0.01f) {
         const char* msg = "Режим редактора — нажмите на элемент, чтобы настроить его";
         ImVec2 ms = TextSize(F_Body, msg);
-        bool pageBtn = depth > 0 && !g_page.empty();
+        bool pageBtn = depth > 0 && !g_page.empty(), rootBtn = depth == 0 && !g_page.empty();
         float bw = 110 * S, bh = 32 * S;
-        float W = 24 * S + ms.x + 16 * S + (pageBtn ? bw + 8 * S : 0) + bw + 10 * S, H = 48 * S;
+        float W = 24 * S + ms.x + 16 * S + (pageBtn || rootBtn ? bw + 8 * S : 0) + bw + 10 * S, H = 48 * S;
         ImVec2 ba((disp.x - W) * 0.5f, disp.y - H - 22 * S + (1 - EaseOut(edT)) * 40 * S);
         ImGui::SetCursorScreenPos(ba);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(edT, 0.001f));
@@ -1699,11 +1835,20 @@ void DrawCustomUi(ImVec2 disp) {
             bx += bw + 8 * S;
         }
         ImGui::SetCursorScreenPos(ImVec2(bx, ba.y + (H - bh) * 0.5f));
+        if (rootBtn) {
+            if (Button("##ednew", "+ Кнопка", ImVec2(bw, bh), false, F_Small)) if (int id = AddButton(g_pauseLook ? 1 : 0)) {
+                g_editKey = CuiButtonKey(id); g_editEl = UiElem{}; g_ruleSub = 3;
+                g_editA = ImVec2(x0, listY); g_editB = ImVec2(x0 + listW, listY);
+                newOwn = true;
+            }
+            ImGui::SetCursorScreenPos(ImVec2(bx + bw + 8 * S, ba.y + (H - bh) * 0.5f));
+        }
         if (Button("##eddone", "Готово", ImVec2(bw, bh), true, F_Small)) { g_cfg.cuiEdit = false; ConfigMarkDirty(); }
         g_alpha = s3;
         ImGui::EndChild();
         ImGui::PopStyleVar();
     }
+    if (newOwn) ImGui::OpenPopupEx(kEditPopup);
     DrawElemEditor();
     DrawPageEditor();
 
@@ -1711,4 +1856,5 @@ void DrawCustomUi(ImVec2 disp) {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     g_alpha = 1.f;
+    if (int id = std::exchange(g_buttonRun, 0)) RunButton(id);
 }

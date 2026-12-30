@@ -31,6 +31,8 @@ Il2CppString* Str(const char* utf8);
 std::string ToUtf8(Il2CppString* s);
 Il2CppObject* TypeObject(void* klass);                       // System.Type for a class
 Il2CppObject* New(void* klass);                              // raw managed allocation (no constructor)
+bool HasArrays();
+Il2CppArray* ArrayNew(void* elementClass, size_t n);         // zeroed; nullptr when the runtime does not offer it
 
 // Safe managed call (exceptions are caught by the runtime).
 Il2CppObject* Invoke(const MethodInfo* m, void* obj, void** args, bool* ok = nullptr);

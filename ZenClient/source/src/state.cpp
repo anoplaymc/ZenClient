@@ -28,6 +28,7 @@ std::atomic<int> g_shotRequest{0};
 std::string g_shotName;
 std::map<std::string, CuiElemRule> g_cuiRules;
 std::map<std::string, CuiPageRule> g_cuiPages;
+std::vector<CuiButton> g_cuiButtons;
 
 static std::mutex g_qMtx;
 static std::vector<std::function<void()>> g_queue;
@@ -70,6 +71,17 @@ const BindInfo kBinds[BA_Count] = {
     {"bind_moment_save", "Сохранить момент", "Место, враги и предмет в руках", nullptr},
     {"bind_moment_load", "Вернуться к моменту", "К выбранному во вкладке «Тренировка»", nullptr},
     {"bind_crosshair", "Прицел", nullptr, &Config::crossOn},
+    {"bind_navi", "Путь к цели на полу", nullptr, &Config::navOn},
+    {"bind_hide_way", "Путь в укрытие", "Ведёт к ближайшему укрытию, второе нажатие отменяет", nullptr},
+    {"bind_helper", "Помощник побега", nullptr, &Config::escHelp},
+    {"bind_foe_ways", "Планы врагов", nullptr, &Config::foeWay},
+    {"bind_ghost", "Призрак", nullptr, &Config::ghostOn},
+    {"bind_ghost_start", "Призрак отсюда", "Продолжает с ближайшего к вам места записи", nullptr},
+    {"bind_widgets", "Виджеты", "Прячет и возвращает все виджеты «Студии HUD»", nullptr},
+    {"bind_timer", "Таймер забега", "Включает и выключает таймер ZenClient", nullptr},
+    {"bind_native", "Интерфейс игры / ZenClient", "В главном меню и ESC-меню показывает оригинальный вид, второе нажатие возвращает", nullptr},
+    {"bind_net_chat", "Чат с друзьями", "Строка для сообщения прямо во время забега", nullptr},
+    {"bind_net_ping", "Метка для друзей", "Показывает всем в комнате место, на которое вы смотрите", nullptr},
     {"bind_slot1", "Быстрый предмет 1", nullptr, nullptr}, {"bind_slot2", "Быстрый предмет 2", nullptr, nullptr}, {"bind_slot3", "Быстрый предмет 3", nullptr, nullptr},
     {"bind_slot4", "Быстрый предмет 4", nullptr, nullptr}, {"bind_slot5", "Быстрый предмет 5", nullptr, nullptr}, {"bind_slot6", "Быстрый предмет 6", nullptr, nullptr},
 };
@@ -228,6 +240,21 @@ Entry g_entries[] = {
     {"cui_primary_style", 'i', &g_cfg.cuiPrimaryStyle},
     {"cui_primary_h", 'f', &g_cfg.cuiPrimaryH},
     {"cui_pulse", 'b', &g_cfg.cuiPulse},
+    {"cui_primary_edge", 'i', &g_cfg.cuiPrimaryEdge, 0, 2},
+    {"cui_primary_edge_w", 'f', &g_cfg.cuiPrimaryEdgeW, 0.5f, 8.f},
+    COL3("cui_primary_line", g_cfg.cuiPrimaryLine),
+    {"cui_primary_glow", 'b', &g_cfg.cuiPrimaryGlow},
+    {"cui_primary_align", 'i', &g_cfg.cuiPrimaryAlign, 0, 3},
+    {"cui_primary_scale", 'f', &g_cfg.cuiPrimaryText, 0.6f, 1.8f},
+    {"cui_primary_w", 'f', &g_cfg.cuiPrimaryW, 0.3f, 1.f},
+    {"cui_primary_side", 'i', &g_cfg.cuiPrimarySide, 0, 2},
+    {"cui_primary_own_r", 'b', &g_cfg.cuiPrimaryOwnR},
+    {"cui_primary_radius", 'f', &g_cfg.cuiPrimaryRadius, 0.f, 55.f},
+    {"cui_item_edge", 'b', &g_cfg.cuiItemEdge},
+    {"cui_panel_edge", 'b', &g_cfg.cuiPanelEdge},
+    {"cui_top_line", 'b', &g_cfg.cuiTopLine},
+    {"cui_line", 'b', &g_cfg.cuiLine},
+    {"cui_native_hint", 'b', &g_cfg.cuiNativeHint},
     {"cui_sub_mode", 'i', &g_cfg.cuiSubMode},
     {"cui_popup_anim", 'i', &g_cfg.cuiPopupAnim},
     {"cui_popup_w", 'f', &g_cfg.cuiPopupW},
@@ -321,7 +348,7 @@ Entry g_entries[] = {
     {"menu_decor", 'i', &g_cfg.menuDecor, 0, 5},
     {"menu_decor_k", 'f', &g_cfg.menuDecorK, 0.2f, 2.f},
     {"menu_side_right", 'b', &g_cfg.menuSideRight},
-    {"menu_hide", 'i', &g_cfg.menuHide, 0, 2097151},
+    {"menu_hide", 'i', &g_cfg.menuHide, 0, 67108864.f},
     {"menu_order", 's', &g_cfg.menuOrder},
     {"menu_font", 'i', &g_cfg.menuFont, 0, 6},
     {"menu_row", 'f', &g_cfg.menuRow, 0.85f, 1.4f},
@@ -353,6 +380,7 @@ Entry g_entries[] = {
     {"blur_back", 'b', &g_cfg.blurBack},
     // PvP
     {"pvp_mode", 'i', &g_cfg.pvpMode, 0, 6},
+    {"home_quick", 'b', &g_cfg.homeQuick}, {"home_tabs", 'b', &g_cfg.homeTabs}, {"home_info", 'b', &g_cfg.homeInfo}, {"home_first", 'i', &g_cfg.homeFirst, 0, 1}, {"home_hide", 'i', &g_cfg.homeHide, 0, 511},
     {"pvp_best_wave", 'i', &g_cfg.pvpBestWave, 0, 9999},
     {"pvp_best_kills", 'i', &g_cfg.pvpBestKills, 0, 9999},
     {"pvp_best_time", 'f', &g_cfg.pvpBestTime, 0.f, 86400.f},
@@ -394,6 +422,40 @@ Entry g_entries[] = {
     {"keys_rad", 'f', &g_cfg.keysRad, 0.f, 20.f}, {"keys_off_x", 'f', &g_cfg.keysOffX, 0.f, 1600.f}, {"keys_off_y", 'f', &g_cfg.keysOffY, 0.f, 900.f}, COL3("keys_col", g_cfg.keysCol), {"keys_own", 's', &g_cfg.keysOwn},
     {"speed_on", 'b', &g_cfg.speedOn}, {"speed_top", 'b', &g_cfg.speedTop}, {"speed_bar", 'b', &g_cfg.speedBar}, {"speed_accent", 'b', &g_cfg.speedAccent}, {"speed_pos", 'i', &g_cfg.speedPos, 0, 1},
     {"speed_scale", 'f', &g_cfg.speedScale, 0.6f, 2.5f}, {"speed_off", 'f', &g_cfg.speedOff, 20.f, 400.f}, COL3("speed_col", g_cfg.speedCol),
+    // the way, the enemies, the escapes, the ghost
+    {"nav_on", 'b', &g_cfg.navOn}, {"nav_style", 'i', &g_cfg.navStyle, 0, 3}, {"nav_accent", 'b', &g_cfg.navAccent}, COL3("nav_col", g_cfg.navCol), {"nav_width", 'f', &g_cfg.navWidth, 0.5f, 2.5f},
+    {"nav_alpha", 'f', &g_cfg.navAlpha, 0.2f, 1.f}, {"nav_speed", 'f', &g_cfg.navSpeed, 0.f, 3.f}, {"nav_far", 'f', &g_cfg.navFar, 8.f, 120.f}, {"nav_end", 'b', &g_cfg.navEnd},
+    {"nav_avoid", 'b', &g_cfg.navAvoid}, {"nav_avoid_dist", 'f', &g_cfg.navAvoidR, 3.f, 20.f},
+    {"foe_way", 'b', &g_cfg.foeWay}, {"foe_dest", 'b', &g_cfg.foeDest}, {"foe_look", 'b', &g_cfg.foeLook}, {"foe_state", 'b', &g_cfg.foeState}, {"foe_main", 'b', &g_cfg.foeMain},
+    {"foe_state_col", 'b', &g_cfg.foeStateCol}, {"foe_alpha", 'f', &g_cfg.foeAlpha, 0.2f, 1.f}, {"foe_far", 'f', &g_cfg.foeFar, 8.f, 150.f},
+    {"hide_show", 'b', &g_cfg.hideShow}, {"hide_far", 'f', &g_cfg.hideFar, 4.f, 60.f}, COL3("hide_col", g_cfg.hideCol),
+    {"esc_exit", 'i', &g_cfg.escExit, 0, 5}, {"esc_help", 'b', &g_cfg.escHelp}, {"esc_tell", 'b', &g_cfg.escTell},
+    {"ghost_rec", 'b', &g_cfg.ghostRec}, {"ghost_on", 'b', &g_cfg.ghostOn}, {"ghost_loop", 'b', &g_cfg.ghostLoop}, {"ghost_file", 's', &g_cfg.ghostFile}, {"ghost_look", 'i', &g_cfg.ghostLook, 0, 2},
+    {"ghost_trail", 'b', &g_cfg.ghostTrail}, {"ghost_sec", 'f', &g_cfg.ghostSec, 1.f, 15.f}, {"ghost_label", 'b', &g_cfg.ghostLabel}, {"ghost_accent", 'b', &g_cfg.ghostAccent}, COL3("ghost_col", g_cfg.ghostCol), {"ghost_alpha", 'f', &g_cfg.ghostAlpha, 0.15f, 1.f},
+    // playing together
+    {"party_on", 'b', &g_cfg.partyOn}, {"party_pause", 'b', &g_cfg.partyPause}, {"party_open", 'b', &g_cfg.partyOpen}, {"party_pics", 'b', &g_cfg.partyPics}, {"party_round", 'b', &g_cfg.partyRound}, {"party_edge", 'b', &g_cfg.partyEdge}, {"party_ping", 'b', &g_cfg.partyPing}, {"party_friends", 'b', &g_cfg.partyFriends}, {"party_chat", 'b', &g_cfg.partyChat},
+    {"party_style", 'i', &g_cfg.partyStyle, 0, 1}, {"party_strip_width", 'f', &g_cfg.partyStripW, 52.f, 120.f}, {"party_strip_speed", 'f', &g_cfg.partyStripSpeed, 4.f, 30.f}, {"party_strip_stay", 'f', &g_cfg.partyStripStay, 0.f, 2.f}, {"party_strip_pin", 'b', &g_cfg.partyPin}, {"party_strip_friends", 'b', &g_cfg.partyStripPals},
+    {"party_side", 'i', &g_cfg.partySide, 0, 2}, {"party_align", 'i', &g_cfg.partyAlign, 0, 2}, {"party_rows", 'i', &g_cfg.partyRows, 2, 10}, {"party_scale", 'f', &g_cfg.partyScale, 0.7f, 1.5f}, {"party_width", 'f', &g_cfg.partyW, 280.f, 480.f}, {"party_alpha", 'f', &g_cfg.partyAlpha, 0.2f, 1.f}, {"party_radius", 'f', &g_cfg.partyRadius, 0.f, 28.f},
+    {"net_access", 'i', &g_cfg.netAccess, 0, 2}, {"net_size", 'i', &g_cfg.netSize, 2, 4}, {"net_auto", 'b', &g_cfg.netAuto}, {"net_invites", 'b', &g_cfg.netInvites}, {"net_toasts", 'b', &g_cfg.netToasts},
+    {"net_doors", 'b', &g_cfg.netDoors}, {"net_items", 'b', &g_cfg.netItems}, {"net_puzzles", 'b', &g_cfg.netPuzzles}, {"net_foes", 'b', &g_cfg.netFoes}, {"net_escape", 'b', &g_cfg.netEscape}, {"net_days", 'b', &g_cfg.netDays},
+    {"net_hat", 'i', &g_cfg.netHat, 0, 4}, {"net_accent", 'b', &g_cfg.netAccent}, COL3("net_col", g_cfg.netCol), {"net_figure", 'i', &g_cfg.netFigure, 0, 2}, {"net_glow", 'f', &g_cfg.netGlow, 0.f, 1.f}, {"net_tall", 'f', &g_cfg.netTall, 0.6f, 1.4f}, {"net_wide", 'f', &g_cfg.netWide, 0.6f, 1.8f},
+    {"net_tag", 'b', &g_cfg.netTag}, {"net_tag_own", 'b', &g_cfg.netTagOwn}, {"net_tag_dist", 'b', &g_cfg.netTagDist}, {"net_tag_item", 'b', &g_cfg.netTagItem}, {"net_tag_state", 'b', &g_cfg.netTagState}, {"net_tag_scale", 'f', &g_cfg.netTagScale, 0.7f, 1.8f}, {"net_tag_far", 'f', &g_cfg.netTagFar, 5.f, 120.f},
+    {"net_arrow", 'b', &g_cfg.netArrow}, {"net_ping_time", 'f', &g_cfg.netPingTime, 3.f, 30.f}, {"net_ping_beam", 'b', &g_cfg.netPingBeam},
+    {"net_chat_on", 'b', &g_cfg.netChatOn}, {"net_chat_back", 'b', &g_cfg.netChatBack}, {"net_chat_pos", 'i', &g_cfg.netChatPos, 0, 3}, {"net_chat_rows", 'i', &g_cfg.netChatRows, 2, 12}, {"net_chat_time", 'f', &g_cfg.netChatTime, 3.f, 30.f}, {"net_chat_scale", 'f', &g_cfg.netChatScale, 0.7f, 1.8f}, {"net_chat_alpha", 'f', &g_cfg.netChatAlpha, 0.1f, 1.f},
+    // warning at the edges, widgets, places
+    {"dang_on", 'b', &g_cfg.dangOn}, {"dang_style", 'i', &g_cfg.dangStyle, 0, 2}, {"dang_dist", 'f', &g_cfg.dangDist, 4.f, 40.f}, {"dang_power", 'f', &g_cfg.dangPower, 0.1f, 1.f}, {"dang_pulse", 'b', &g_cfg.dangPulse}, {"dang_state", 'b', &g_cfg.dangState}, COL3("dang_col", g_cfg.dangCol),
+#define WIDGET(p, i, looks) {p "_on", 'b', &g_cfg.wid[i].on}, {p "_accent", 'b', &g_cfg.wid[i].accent}, {p "_back", 'b', &g_cfg.wid[i].back}, {p "_look", 'i', &g_cfg.wid[i].look, 0, looks - 1}, \
+    {p "_x", 'f', &g_cfg.wid[i].x, -1.f, 1.f}, {p "_y", 'f', &g_cfg.wid[i].y, -1.f, 1.f}, {p "_scale", 'f', &g_cfg.wid[i].scale, 0.6f, 2.f}, {p "_alpha", 'f', &g_cfg.wid[i].alpha, 0.1f, 1.f}, COL3(p "_col", g_cfg.wid[i].col)
+    WIDGET("w_compass", WG_Compass, 3), WIDGET("w_map", WG_Map, 3), WIDGET("w_foes", WG_Foes, 3), WIDGET("w_escape", WG_Escape, 3), WIDGET("w_turn", WG_Turn, 3), WIDGET("w_use", WG_Use, 3), WIDGET("w_ghost", WG_Ghost, 3), WIDGET("w_timer", WG_Timer, 5),
+#undef WIDGET
+    {"wd_theme", 'b', &g_cfg.wdTheme}, {"wd_alarm", 'b', &g_cfg.wdAlarm}, {"wd_tint", 'f', &g_cfg.wdTint, 0.f, 0.6f}, {"wd_edge", 'f', &g_cfg.wdEdge, 0.f, 1.f}, {"wd_round", 'f', &g_cfg.wdRound, 0.f, 2.f},
+    {"tm_digits", 'i', &g_cfg.tmDigits, 0, 3}, {"tm_splits", 'i', &g_cfg.tmSplits, 0, 6}, {"tm_label", 'b', &g_cfg.tmLabel}, {"tm_best", 'b', &g_cfg.tmBest}, {"tm_bar", 'b', &g_cfg.tmBar}, {"tm_grad", 'b', &g_cfg.tmGrad}, {"tm_hide_game", 'b', &g_cfg.tmHideGame}, {"tm_glow", 'f', &g_cfg.tmGlow, 0.f, 1.f},
+    {"cmp_w", 'f', &g_cfg.cmpW, 240.f, 1100.f}, {"cmp_view", 'f', &g_cfg.cmpView, 90.f, 360.f}, {"cmp_foes", 'b', &g_cfg.cmpFoes}, {"cmp_items", 'b', &g_cfg.cmpItems}, {"cmp_marks", 'b', &g_cfg.cmpMarks}, {"cmp_hide", 'b', &g_cfg.cmpHide}, {"cmp_goal", 'b', &g_cfg.cmpGoal},
+    {"map_size", 'f', &g_cfg.mapSize, 120.f, 420.f}, {"map_range", 'f', &g_cfg.mapRange, 8.f, 50.f}, {"map_turn", 'b', &g_cfg.mapTurn}, {"map_items", 'b', &g_cfg.mapItems}, {"map_foes", 'b', &g_cfg.mapFoes},
+    {"foes_most", 'i', &g_cfg.foesMost, 1, 6}, {"esc_rows", 'i', &g_cfg.escRows, 0, 8}, {"hud_snap", 'b', &g_cfg.hudSnap},
+    {"pl_hud_x", 'f', &g_cfg.place[PL_Hud][0], -1.f, 1.f}, {"pl_hud_y", 'f', &g_cfg.place[PL_Hud][1], -1.f, 1.f}, {"pl_radar_x", 'f', &g_cfg.place[PL_Radar][0], -1.f, 1.f}, {"pl_radar_y", 'f', &g_cfg.place[PL_Radar][1], -1.f, 1.f},
+    {"pl_route_x", 'f', &g_cfg.place[PL_Route][0], -1.f, 1.f}, {"pl_route_y", 'f', &g_cfg.place[PL_Route][1], -1.f, 1.f}, {"pl_keys_x", 'f', &g_cfg.place[PL_Keys][0], -1.f, 1.f}, {"pl_keys_y", 'f', &g_cfg.place[PL_Keys][1], -1.f, 1.f},
+    {"pl_speed_x", 'f', &g_cfg.place[PL_Speed][0], -1.f, 1.f}, {"pl_speed_y", 'f', &g_cfg.place[PL_Speed][1], -1.f, 1.f},
     // hitboxes
     {"esp_npc_mask", 'i', &g_cfg.espNpcMask},
     {"esp_npc_dist", 'f', &g_cfg.espNpcDist, 5.f, 300.f},
@@ -422,6 +484,7 @@ Entry g_entries[] = {
     BIND("freeze", BA_Freeze), BIND("fly", BA_Fly), BIND("noclip", BA_Noclip), BIND("speed", BA_Speed), BIND("fov", BA_Fov), BIND("time", BA_Time),
     BIND("full_bright", BA_FullBright), BIND("hitboxes", BA_Hitboxes), BIND("radar", BA_Radar), BIND("hud", BA_Hud), BIND("clean", BA_Clean), BIND("rewind", BA_Rewind), BIND("mark", BA_Mark), BIND("return", BA_Return),
     BIND("step_next", BA_StepNext), BIND("step_back", BA_StepBack), BIND("guide", BA_Guide), BIND("moment_save", BA_MomentSave), BIND("moment_load", BA_MomentLoad), BIND("crosshair", BA_Crosshair),
+    BIND("navi", BA_Navi), BIND("hide_way", BA_HideWay), BIND("helper", BA_Helper), BIND("foe_ways", BA_FoeWays), BIND("ghost", BA_Ghost), BIND("ghost_start", BA_GhostStart), BIND("widgets", BA_Widgets), BIND("timer", BA_Timer), BIND("native", BA_Native), BIND("net_chat", BA_NetChat), BIND("net_ping", BA_NetPing),
     BIND("slot1", BA_Slot1), BIND("slot2", BA_Slot2), BIND("slot3", BA_Slot3), BIND("slot4", BA_Slot4), BIND("slot5", BA_Slot5), BIND("slot6", BA_Slot6),
 #undef BIND
     {"bind_confirm", 'b', &g_cfg.bindConfirm},
@@ -480,7 +543,7 @@ static void ConfigSanitize(Config& c) {
     if (!(c.animSpeed >= 0.25f && c.animSpeed <= 3.f)) c.animSpeed = 1.f;
     if (!(c.fbStrength >= 0.1f && c.fbStrength <= 3.f)) c.fbStrength = 1.f;
     for (float& x : c.accent) if (!(x >= 0 && x <= 1)) x = 0.5f;
-    if (c.tab < 0 || c.tab > 20) c.tab = 0;
+    if (c.tab < 0 || c.tab > 24) c.tab = 0;
     if (c.autoRules.size() > 600) c.autoRules.clear();
     if (c.menuStyle < 2) c.menuStyle = 2;              // the window and the list are gone
     for (auto& e : g_entries) {
@@ -491,8 +554,8 @@ static void ConfigSanitize(Config& c) {
     {
         auto clampi = [](int& v, int lo, int hi) { v = std::clamp(v, lo, hi); };
         auto clampf = [](float& v, float lo, float hi) { if (!(v >= lo && v <= hi)) v = std::clamp(v == v ? v : lo, lo, hi); };
-        clampi(c.cuiSubTab, 0, 8); clampi(c.cuiLayout, 0, 3); clampi(c.cuiColumns, 1, 4); clampi(c.cuiBg, 0, 5);
-        clampi(c.cuiHeaderAlign, 0, 1); clampi(c.cuiBtnStyle, 0, 8); clampi(c.cuiAlign, 0, 1);
+        clampi(c.cuiSubTab, 0, 9); clampi(c.cuiLayout, 0, 3); clampi(c.cuiColumns, 1, 4); clampi(c.cuiBg, 0, 5);
+        clampi(c.cuiHeaderAlign, 0, 1); clampi(c.cuiBtnStyle, 0, 8); clampi(c.cuiAlign, 0, 2);
         clampi(c.cuiPrimaryPlace, 0, 2); clampi(c.cuiPrimaryStyle, 0, 3); clampi(c.cuiSubMode, 0, 3);
         clampi(c.cuiPopupAnim, 0, 4); clampi(c.cuiPageAnim, 0, 5);
         clampf(c.cuiPanelW, 0.2f, 1.f); clampf(c.cuiOffX, -800.f, 800.f); clampf(c.cuiOffY, -400.f, 400.f);
@@ -516,6 +579,70 @@ static void ConfigSanitize(Config& c) {
         for (int& vk : c.binds) if (!KeyBindable(vk)) vk = 0;
     }
 }
+
+// ---------------- looks of the elements, the user's own buttons
+namespace {
+template <class L, class F> void LookFields(L& l, F f) {      // name, value, range
+    f("style", l.style, -1, 12); f("edge", l.edge, 0, 2); f("align", l.align, -1, 2); f("side", l.side, 0, 2); f("icon", l.icon, 0, 60);
+    f("glow", l.glow, -1, 1); f("shadow", l.shadow, -1, 1); f("arrow", l.arrow, -1, 1); f("bar", l.bar, -1, 1);
+    f("edge_w", l.edgeW, 0.5f, 8.f); f("radius", l.radius, -1.f, 55.f); f("height", l.height, 0.f, 160.f); f("width", l.width, 0.2f, 1.f);
+    f("text", l.text, 0.6f, 2.f); f("alpha", l.alpha, 0.1f, 1.f); f("gap", l.gap, 0.f, 80.f);
+    f("fill", l.fill, l.fillOn); f("text_col", l.textCol, l.textOn); f("edge_col", l.edgeCol, l.edgeOn); f("accent", l.acc, l.accOn);
+}
+struct LookWriter {
+    std::string out; char b[64];
+    void Put(const char* n, const char* v) { if (!out.empty()) out += ';'; out += n; out += ':'; out += v; }
+    void operator()(const char* n, const int& v, int, int) { snprintf(b, sizeof b, "%d", v); Put(n, b); }
+    void operator()(const char* n, const float& v, float, float) { snprintf(b, sizeof b, "%.3f", v); Put(n, b); }
+    void operator()(const char* n, const float (&c)[3], const bool& on) { snprintf(b, sizeof b, "%d,%.3f,%.3f,%.3f", on, c[0], c[1], c[2]); Put(n, b); }
+};
+struct LookReader {
+    const std::string &name, &val;
+    void operator()(const char* n, int& v, int lo, int hi) { if (name == n) v = std::clamp(atoi(val.c_str()), lo, hi); }
+    void operator()(const char* n, float& v, float lo, float hi) { if (name == n) { float x = (float)atof(val.c_str()); if (x == x) v = std::clamp(x, lo, hi); } }
+    void operator()(const char* n, float (&c)[3], bool& on) {
+        int o; float x[3];
+        if (name != n || sscanf(val.c_str(), "%d,%f,%f,%f", &o, &x[0], &x[1], &x[2]) != 4 || x[0] != x[0] || x[1] != x[1] || x[2] != x[2]) return;
+        on = o != 0; for (int i = 0; i < 3; ++i) c[i] = std::clamp(x[i], 0.f, 1.f);
+    }
+};
+std::vector<std::string> LookParts(const std::string& s, size_t end) {
+    std::vector<std::string> v;
+    for (size_t p = 0; p < end;) { size_t q = std::min(s.find(';', p), end); v.push_back(s.substr(p, q - p)); p = q + 1; }
+    return v;
+}
+void AddButton(std::vector<CuiButton>& v, CuiButton b) {
+    if (b.id < 1 || b.id > 9999 || (int)v.size() >= kMaxButtons) return;
+    for (auto& x : v) if (x.id == b.id) return;
+    b.where = std::clamp(b.where, 0, 2); b.act = std::clamp(b.act, 0, (int)CA_Count - 1); b.arg = std::clamp(b.arg, 0, 999);
+    if (b.label.size() > 200) b.label.resize(200);
+    if (b.text.size() > 200) b.text.resize(200);
+    v.push_back(std::move(b));
+}
+}
+std::string LookText(const CuiLook& l) {
+    if (l == CuiLook()) return "";
+    CuiLook d; LookWriter a, b;
+    LookFields(l, std::ref(a)); LookFields(d, std::ref(b));
+    auto x = LookParts(a.out, a.out.size()), y = LookParts(b.out, b.out.size());
+    std::string o;
+    for (size_t i = 0; i < x.size(); ++i) if (x[i] != y[i]) { if (!o.empty()) o += ';'; o += x[i]; }
+    if (!l.sub.empty()) { if (!o.empty()) o += ';'; o += "sub:" + l.sub; }      // the last: it may contain anything
+    return o;
+}
+CuiLook LookParse(const std::string& s) {
+    CuiLook l;
+    size_t sub = s.rfind("sub:", 0) == 0 ? 0 : s.find(";sub:"), end = std::min(sub, s.size());
+    if (sub != std::string::npos) l.sub = s.substr(sub + (sub ? 5 : 4), 200);
+    for (auto& p : LookParts(s, end)) {
+        size_t c = p.find(':');
+        if (c == std::string::npos) continue;
+        std::string n = p.substr(0, c), v = p.substr(c + 1);
+        LookFields(l, LookReader{n, v});
+    }
+    return l;
+}
+int CuiButtonNewId() { int id = 1; for (auto& b : g_cuiButtons) id = std::max(id, b.id + 1); return id; }
 
 void ConfigLoad() {
     FILE* f = _wfopen(W(g_baseDir + "config.ini").c_str(), L"r");
@@ -541,13 +668,18 @@ void ConfigLoad() {
         const char* v = eq + 1;
         if (!strncmp(k, "el.", 3)) {
             auto fl = Split(v, 5);
-            CuiElemRule r;
+            CuiElemRule& r = g_cuiRules[k + 3];
             r.place = std::clamp(atoi(fl[0].c_str()), 0, (int)CP_Hidden);
             r.order = atoi(fl[1].c_str());
             int bits = atoi(fl[2].c_str());
-            r.accent = bits & 1; r.wide = (bits & 2) != 0;
+            r.accent = bits & 1; r.wide = (bits & 2) != 0; r.native = (bits & 4) != 0;
             r.orig = fl[3]; r.label = fl[4];
-            g_cuiRules[k + 3] = r;
+            continue;
+        }
+        if (!strncmp(k, "lk.", 3)) { g_cuiRules[k + 3].look = LookParse(v); continue; }
+        if (!strncmp(k, "bt.", 3)) {
+            auto fl = Split(v, 5);
+            AddButton(g_cuiButtons, {atoi(k + 3), atoi(fl[0].c_str()), atoi(fl[1].c_str()), atoi(fl[2].c_str()), fl[3], fl[4]});
             continue;
         }
         if (!strncmp(k, "pg.", 3)) {
@@ -576,9 +708,12 @@ void ConfigSave() {
         else if (e.type == 's') fprintf(f, "%s=%s\n", e.key, Clean(*static_cast<std::string*>(e.ptr)).c_str());
         else fprintf(f, "%s=%d\n", e.key, *static_cast<int*>(e.ptr));
     }
-    fprintf(f, "; custom UI rules: el.<id>=place|order|flags|original|label, pg.<id>=mode|title\n");
-    for (auto& [k, r] : g_cuiRules)
-        fprintf(f, "el.%s=%d|%d|%d|%s|%s\n", k.c_str(), r.place, r.order, (r.accent ? 1 : 0) | (r.wide ? 2 : 0), Clean(r.orig).c_str(), Clean(r.label).c_str());
+    fprintf(f, "; custom UI rules: el.<id>=place|order|flags|original|label, lk.<id>=look, bt.<id>=where|action|number|label|text, pg.<id>=mode|title\n");
+    for (auto& [k, r] : g_cuiRules) {
+        fprintf(f, "el.%s=%d|%d|%d|%s|%s\n", k.c_str(), r.place, r.order, (r.accent ? 1 : 0) | (r.wide ? 2 : 0) | (r.native ? 4 : 0), Clean(r.orig).c_str(), Clean(r.label).c_str());
+        if (std::string lk = Clean(LookText(r.look)); !lk.empty()) fprintf(f, "lk.%s=%s\n", k.c_str(), lk.c_str());
+    }
+    for (auto& b : g_cuiButtons) fprintf(f, "bt.%d=%d|%d|%d|%s|%s\n", b.id, b.where, b.act, b.arg, Clean(b.label).c_str(), Clean(b.text).c_str());
     for (auto& [k, r] : g_cuiPages)
         fprintf(f, "pg.%s=%d|%s\n", k.c_str(), r.mode, Clean(r.title).c_str());
     bool ok = fflush(f) == 0 && !ferror(f);
@@ -723,9 +858,21 @@ std::string ConfigToJson(const std::string& name, const std::string& description
         JStr(o, r.orig);
         o += ", \"label\": ";
         JStr(o, r.label);
+        if (r.native) o += ", \"native\": true";
+        if (std::string lk = LookText(r.look); !lk.empty()) { o += ", \"look\": "; JStr(o, lk); }
         o += "}";
     }
     o += first ? "}" : "\n  }";
+    o += ",\n  \"ui_buttons\": [";
+    first = true;
+    for (auto& b : g_cuiButtons) {
+        o += first ? "\n    " : ",\n    ";
+        first = false;
+        snprintf(num, sizeof num, "{\"id\": %d, \"where\": %d, ", b.id, b.where); o += num;
+        snprintf(num, sizeof num, "\"action\": %d, \"number\": %d, \"label\": ", b.act, b.arg); o += num;
+        JStr(o, b.label); o += ", \"text\": "; JStr(o, b.text); o += "}";
+    }
+    o += first ? "]" : "\n  ]";
     o += ",\n  \"ui_screens\": {";
     first = true;
     for (auto& [k, r] : g_cuiPages) {
@@ -791,9 +938,13 @@ bool ConfigParse(const std::string& text, ConfigData& out, std::string* err) {
             r.order = JInt(v.Get("order"), 0, -1000, 1000);
             r.accent = flag(v, "accent"); r.wide = flag(v, "wide");
             r.orig = str(v, "orig"); r.label = str(v, "label");
+            r.native = flag(v, "native"); r.look = LookParse(str(v, "look"));
             out.rules[k] = r;
         }
     }
+    if (const JVal* rb = root.Get("ui_buttons"); rb && rb->t == JVal::Arr)
+        for (auto& v : rb->a)
+            if (v.t == JVal::Obj) AddButton(out.buttons, {JInt(v.Get("id"), 0, 0, 10000), JInt(v.Get("where"), 0, 0, 2), JInt(v.Get("action"), 0, 0, CA_Count - 1), JInt(v.Get("number"), 0, 0, 999), str(v, "label"), str(v, "text")});
     if (const JVal* rp = root.Get("ui_screens"); rp && rp->t == JVal::Obj) {
         for (auto& [k, v] : rp->o) {
             if (v.t != JVal::Obj) continue;
@@ -813,6 +964,7 @@ static void ApplyConfig(const ConfigData& d) {
     for (auto& e : g_entries) if (!NotInProfile(e.key)) CopyEntry(g_cfg, d.cfg, e);
     g_cuiRules = d.rules;
     g_cuiPages = d.pages;
+    g_cuiButtons = d.buttons;
     ConfigMarkDirty();
 }
 
@@ -831,6 +983,7 @@ void ConfigCurrent(ConfigData& out) {
     out.cfg = g_cfg;
     out.rules = g_cuiRules;
     out.pages = g_cuiPages;
+    out.buttons = g_cuiButtons;
 }
 
 // ---------------- comparison
@@ -860,9 +1013,17 @@ static std::string SettingLabel(const std::string& key) {
         {"hud_on", "Информационная панель"}, {"radar_on", "Радар"}, {"accent", "Акцентный цвет"}};
     if (auto it = exact.find(key); it != exact.end()) return it->second;
     static const std::pair<const char*, const char*> prefix[] = {{"cui_", "Интерфейс"}, {"accent_", "Акцент"}, {"menu_", "Меню"}, {"wm_", "Водяной знак"},
-        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "Режимы"}, {"rewind_", "Перемотка"}, {"auto_", "Автоматика"}, {"sense_", "Чутьё"}, {"world_", "Карта"}, {"blur_", "Блюр"}, {"guide_", "Проводник"}, {"route_", "Маршрут"},
-        {"moment_", "Моменты"}, {"caught_", "Тренировка"}, {"kit_", "Старт забега"}, {"slot", "Быстрые предметы"}, {"cross_", "Прицел"}, {"keys_", "Клавиши на экране"}, {"speed_", "Скорость на экране"}};
+        {"esp_", "Хитбоксы"}, {"toast_", "Уведомления"}, {"hud_", "Инфопанель"}, {"radar_", "Радар"}, {"pvp_", "Режимы"}, {"home_", "Главная"}, {"net_", "Друзья"}, {"party_", "Окно пати"}, {"rewind_", "Перемотка"}, {"auto_", "Автоматика"}, {"sense_", "Чутьё"}, {"world_", "Карта"}, {"blur_", "Блюр"}, {"guide_", "Проводник"}, {"route_", "Маршрут"},
+        {"moment_", "Моменты"}, {"caught_", "Тренировка"}, {"kit_", "Старт забега"}, {"slot", "Быстрые предметы"}, {"cross_", "Прицел"}, {"keys_", "Клавиши на экране"}, {"speed_", "Скорость на экране"},
+        {"nav_", "Навигатор"}, {"foe_", "Планы врагов"}, {"foes_", "Карточки врагов"}, {"hide_", "Укрытия"}, {"esc_", "Побег"}, {"ghost_", "Призрак"}, {"dang_", "Тревога по краям"}, {"cmp_", "Компас"}, {"map_", "Мини-карта"}, {"wd_", "Виджеты"}, {"tm_", "Таймер забега"}};
+    // widgets: "w_<which>_<what>", places of the older blocks: "pl_<which>_x"
+    static const std::pair<const char*, const char*> blocks[] = {{"w_compass_", "Компас"}, {"w_map_", "Мини-карта"}, {"w_foes_", "Карточки врагов"}, {"w_escape_", "Панель побега"}, {"w_turn_", "Подсказка пути"}, {"w_use_", "Предмет в руках"},
+        {"w_ghost_", "Отрыв от призрака"}, {"w_timer_", "Таймер забега"}, {"pl_hud_", "Инфопанель"}, {"pl_radar_", "Радар"}, {"pl_route_", "Маршрут"}, {"pl_keys_", "Клавиши на экране"}, {"pl_speed_", "Скорость на экране"}};
+    static const std::map<std::string, const char*> parts = {{"on", "включено"}, {"accent", "цветом акцента"}, {"back", "подложка"}, {"look", "вид"}, {"x", "место по горизонтали"}, {"y", "место по вертикали"}, {"scale", "размер"}, {"alpha", "непрозрачность"}, {"col", "цвет"}};
+    for (auto& b : blocks) if (key.rfind(b.first, 0) == 0) if (auto it = parts.find(key.substr(strlen(b.first))); it != parts.end()) return std::string(b.second) + ": " + it->second;
     static const std::map<std::string, const char*> names = {
+        {"wd_theme", "в цвет темы"}, {"wd_alarm", "погоня красным"}, {"wd_tint", "оттенок подложки"}, {"wd_edge", "рамка"}, {"wd_round", "скругление"},
+        {"tm_digits", "знаков после секунд"}, {"tm_splits", "последние дела"}, {"tm_label", "подпись"}, {"tm_best", "рекорд"}, {"tm_bar", "полоса до рекорда"}, {"tm_grad", "перелив цифр"}, {"tm_hide_game", "прятать таймер игры"}, {"tm_glow", "свечение цифр"},
         {"menu_w", "ширина"}, {"menu_h", "высота"}, {"menu_side", "ширина боковой панели"}, {"menu_radius", "скругление"}, {"menu_dim", "затемнение игры"},
         {"menu_bg", "цвет фона"}, {"menu_anim", "анимация открытия"}, {"menu_status", "статус игры"}, {"menu_desc", "описания"}, {"menu_icons", "значки вкладок"},
         {"menu_glow", "линия сверху"}, {"menu_style", "вид"}, {"menu_rows", "ряды вкладок"}, {"menu_tab_h", "высота вкладок"}, {"menu_tab_look", "вид вкладок"}, {"menu_group_caps", "названия групп"},
@@ -881,7 +1042,8 @@ static std::string SettingLabel(const std::string& key) {
         {"menu_switch", "вид переключателей"}, {"menu_slider", "вид ползунков"}, {"accent_rainbow", "радуга"}, {"accent_rainbow_speed", "скорость радуги"},
         {"blur_on", "включён"}, {"blur_power", "сила"}, {"blur_tint", "плотность стекла"}, {"blur_sat", "насыщенность"}, {"blur_menu", "окно ZenClient"}, {"blur_cui", "меню игры"},
         {"blur_toast", "уведомления"}, {"blur_hud", "водяной знак, панель и радар"}, {"blur_back", "игра за меню"},
-        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"world_log", "вести карту и журнал"}, {"rewind_speed", "скорость"}, {"rewind_foes", "вместе с врагами"}, {"auto_on", "включена"}, {"auto_rules", "правила"}, {"auto_slow", "замедление"}, {"sense_on", "включено"}, {"sense_dist", "дальность"}, {"pvp_mode", "выбранный режим"}, {"pvp_best_wave", "рекорд волн"}, {"pvp_best_kills", "рекорд на время"}, {"pvp_best_time", "рекорд выживания"}, {"pvp_level", "уровень врагов"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
+        {"menu_decor", "украшение"}, {"menu_decor_k", "сколько украшений"}, {"world_log", "вести карту и журнал"}, {"rewind_speed", "скорость"}, {"rewind_foes", "вместе с врагами"}, {"auto_on", "включена"}, {"auto_rules", "правила"}, {"auto_slow", "замедление"}, {"sense_on", "включено"}, {"sense_dist", "дальность"}, {"pvp_mode", "выбранный режим"}, {"home_quick", "быстрые функции"}, {"home_tabs", "разделы"}, {"home_info", "что сейчас выбрано"}, {"home_first", "что выше"}, {"home_hide", "скрытые функции"}, 
+        {"pvp_best_wave", "рекорд волн"}, {"pvp_best_kills", "рекорд на время"}, {"pvp_best_time", "рекорд выживания"}, {"pvp_level", "уровень врагов"}, {"pvp_rounds", "побед до конца"}, {"pvp_hp_mine", "ваше здоровье"},
         {"pvp_hp_his", "здоровье врагов"}, {"pvp_dmg_mine", "ваш урон"}, {"pvp_dmg_his", "урон деда"}, {"pvp_respawn", "возвращение врагов"}, {"pvp_hunt", "враги ищут вас"},
         {"pvp_grab", "захват вблизи"}, {"pvp_heal", "лечение за убийство"}, {"pvp_fx", "эффекты попаданий"}, {"wm_pos", "место"}, {"wm_style", "стиль"}, {"wm_name", "название"}, {"wm_fps", "FPS"}, {"wm_time", "время"}, {"wm_coins", "монеты"},
         {"wm_status", "статус"}, {"wm_dot", "индикатор"}, {"wm_day", "день"}, {"wm_text", "текст"}, {"wm_scale", "размер"}, {"wm_alpha", "непрозрачность"},
@@ -906,7 +1068,10 @@ static std::string SettingLabel(const std::string& key) {
         {"cui_item_h", "высота кнопок"}, {"cui_gap", "отступ между кнопками"}, {"cui_radius", "скругление"}, {"cui_item_alpha", "непрозрачность кнопок"},
         {"cui_align", "выравнивание текста"}, {"cui_arrows", "стрелки"}, {"cui_bar", "полоска слева"}, {"cui_hover_shift", "сдвиг текста"},
         {"cui_groups", "заголовки групп"}, {"cui_primary_place", "место главной кнопки"}, {"cui_primary_style", "стиль главной кнопки"},
-        {"cui_primary_h", "высота главной кнопки"}, {"cui_pulse", "пульсация"}, {"cui_sub_mode", "вложенные экраны"}, {"cui_popup_anim", "анимация всплывашки"},
+        {"cui_primary_h", "высота главной кнопки"}, {"cui_pulse", "пульсация"}, {"cui_primary_edge", "контур главной кнопки"}, {"cui_primary_edge_w", "толщина контура главной кнопки"}, {"cui_primary_line", "цвет контура главной кнопки"},
+        {"cui_primary_glow", "свечение главной кнопки"}, {"cui_primary_align", "текст главной кнопки"}, {"cui_primary_scale", "размер текста главной кнопки"}, {"cui_primary_w", "ширина главной кнопки"}, {"cui_primary_side", "сторона главной кнопки"},
+        {"cui_primary_own_r", "своё скругление главной кнопки"}, {"cui_primary_radius", "скругление главной кнопки"}, {"cui_item_edge", "контур кнопок"}, {"cui_panel_edge", "рамка панели"}, {"cui_top_line", "цветная полоска сверху"},
+        {"cui_line", "линия над закреплёнными кнопками"}, {"cui_native_hint", "сообщать об интерфейсе игры"}, {"cui_sub_mode", "вложенные экраны"}, {"cui_popup_anim", "анимация всплывашки"},
         {"cui_popup_w", "ширина всплывашки"}, {"cui_popup_r", "скругление всплывашки"}, {"cui_popup_dim", "затемнение под всплывашкой"},
         {"cui_popup_outside", "клик мимо закрывает"}, {"cui_popup_primary_in", "главная кнопка во всплывашке"}, {"cui_auto_more", "настройки во всплывашке"},
         {"cui_more_label", "название всплывашки"}, {"cui_page_anim", "переход экранов"}, {"cui_page_speed", "скорость переходов"}, {"cui_stagger", "каскад"},
@@ -918,6 +1083,16 @@ static std::string SettingLabel(const std::string& key) {
         {"cui_glow_k", "сила свечения"}, {"cui_header_speed", "скорость шапки"}, {"cui_panel_speed", "скорость панели"}, {"cui_item_speed", "скорость кнопок"},
         {"cui_popup_speed", "скорость всплывашек"}, {"cui_hover_anim", "кнопка под курсором"}, {"cui_shadow_a", "сила теней"}, {"cui_shadow_size", "размер теней"},
         {"cui_item_shadow", "тень под кнопками"}, {"cui_border_w", "толщина рамок"}, {"cui_border_a", "заметность рамок"}, {"cui_pad_x", "боковые поля"},
+        {"nav_on", "путь на полу"}, {"nav_style", "вид пути"}, {"nav_accent", "цветом акцента"}, {"nav_col", "цвет пути"}, {"nav_width", "ширина пути"}, {"nav_alpha", "непрозрачность"}, {"nav_speed", "скорость движения"}, {"nav_far", "сколько пути видно"}, {"nav_end", "столб у цели"},
+        {"nav_avoid", "обходить врагов"}, {"nav_avoid_dist", "обходить за"}, {"foe_way", "куда идут"}, {"foe_dest", "флажок в конце пути"}, {"foe_look", "куда смотрят"}, {"foe_state", "что делают"}, {"foe_main", "только главные враги"}, {"foe_state_col", "цвет по состоянию"},
+        {"foe_alpha", "непрозрачность"}, {"foe_far", "дальность"}, {"foes_most", "сколько карточек"}, {"hide_show", "показывать"}, {"hide_far", "дальность"}, {"hide_col", "цвет"}, {"esc_exit", "какой выход"}, {"esc_help", "помощник"}, {"esc_tell", "сообщать о сделанном"}, {"esc_rows", "сколько дел в панели"},
+        {"ghost_rec", "записывать забеги"}, {"ghost_on", "показывать"}, {"ghost_loop", "по кругу"}, {"ghost_file", "выбранная запись"}, {"ghost_look", "вид"}, {"ghost_trail", "след"}, {"ghost_sec", "длина следа"}, {"ghost_label", "подпись"}, {"ghost_accent", "цветом акцента"}, {"ghost_col", "цвет"}, {"ghost_alpha", "непрозрачность"},
+        {"dang_on", "включена"}, {"dang_style", "вид"}, {"dang_dist", "с какого расстояния"}, {"dang_power", "сила"}, {"dang_pulse", "пульс"}, {"dang_state", "цвет по поведению врага"}, {"dang_col", "цвет"},
+        {"cmp_w", "ширина"}, {"cmp_view", "угол обзора"}, {"cmp_foes", "враги"}, {"cmp_items", "предметы"}, {"cmp_marks", "метки"}, {"cmp_hide", "укрытия"}, {"cmp_goal", "цель"}, {"map_size", "размер"}, {"map_range", "радиус обзора"}, {"map_turn", "поворачивать за взглядом"}, {"map_items", "предметы"}, {"map_foes", "враги"},
+        {"hud_snap", "прилипание при расстановке"},
+        {"party_on", "показывать"}, {"party_pause", "в меню паузы"}, {"party_open", "развёрнуто"}, {"party_pics", "аватарки"}, {"party_round", "круглые аватарки"}, {"party_edge", "контур"}, {"party_ping", "задержка связи"}, {"party_friends", "друзья в сети"}, {"party_chat", "чат"}, {"party_style", "стиль"}, {"party_strip_width", "ширина полосы"}, {"party_strip_speed", "скорость раскрытия"}, {"party_strip_stay", "закрывать через"}, {"party_strip_pin", "всегда раскрыта"}, {"party_strip_friends", "друзья в полосе"}, {"party_side", "сторона"}, {"party_align", "по высоте"}, {"party_rows", "друзей сразу"}, {"party_scale", "размер"}, {"party_width", "ширина"}, {"party_alpha", "плотность фона"}, {"party_radius", "скругление"}, {"net_access", "кто может войти"}, {"net_days", "бесконечные дни"}, {"net_size", "сколько игроков"}, {"net_auto", "сразу входить в забег"}, {"net_invites", "сообщать о приглашениях"}, {"net_toasts", "сообщать о событиях"}, {"net_doors", "общие двери"}, {"net_items", "общие предметы"}, {"net_puzzles", "общие замки"}, {"net_foes", "общие враги"}, {"net_escape", "побег на всех"},
+        {"net_hat", "головной убор"}, {"net_accent", "цветом акцента"}, {"net_col", "ваш цвет"}, {"net_figure", "вид фигуры"}, {"net_glow", "свечение фигуры"}, {"net_tall", "рост фигуры"}, {"net_wide", "ширина фигуры"}, {"net_tag", "имя над головой"}, {"net_tag_own", "имя цветом игрока"}, {"net_tag_dist", "расстояние"}, {"net_tag_item", "предмет в руках"}, {"net_tag_state", "состояние"}, {"net_tag_scale", "размер имени"}, {"net_tag_far", "имя видно с"},
+        {"net_arrow", "стрелки у края"}, {"net_ping_time", "время метки"}, {"net_ping_beam", "столб метки"}, {"net_chat_on", "чат поверх игры"}, {"net_chat_back", "подложка чата"}, {"net_chat_pos", "место чата"}, {"net_chat_rows", "строк чата"}, {"net_chat_time", "время сообщений"}, {"net_chat_scale", "размер чата"}, {"net_chat_alpha", "плотность чата"},
         {"cui_top_pad", "отступ сверху"}, {"cui_header_gap", "отступ под шапкой"}, {"cui_text_pad", "отступ текста"},
     };
     static const std::map<std::string, const char*> colours = {   // own colours of the custom menu
@@ -966,7 +1141,7 @@ std::vector<SettingDiff> ConfigCompare(const ConfigData& a, const ConfigData& b)
         for (auto& [k, r] : a.rules) {
             auto it = b.rules.find(k);
             if (it == b.rules.end() || it->second.place != r.place || it->second.order != r.order || it->second.accent != r.accent ||
-                it->second.wide != r.wide || it->second.label != r.label) return false;
+                it->second.wide != r.wide || it->second.label != r.label || it->second.native != r.native || LookText(it->second.look) != LookText(r.look)) return false;
         }
         return true;
     };
@@ -979,6 +1154,7 @@ std::vector<SettingDiff> ConfigCompare(const ConfigData& a, const ConfigData& b)
         return true;
     };
     if (!sameRules()) out.push_back({"ui_rules", "Правила редактора: элементы", std::to_string(a.rules.size()), std::to_string(b.rules.size())});
+    if (a.buttons != b.buttons) out.push_back({"ui_buttons", "Свои кнопки", std::to_string(a.buttons.size()), std::to_string(b.buttons.size())});
     if (!samePages()) out.push_back({"ui_screens", "Правила редактора: экраны", std::to_string(a.pages.size()), std::to_string(b.pages.size())});
     return out;
 }
@@ -998,6 +1174,7 @@ void ConfigResetAll() {
     g_cfg.profile.clear();
     g_cuiRules.clear();
     g_cuiPages.clear();
+    g_cuiButtons.clear();
     ConfigMarkDirty();
     LOG("config reset to defaults");
 }
@@ -1215,7 +1392,7 @@ bool ProfileImport(const std::string& text, const std::string& fallbackName, std
 static bool NotInTheme(const char* k) {
     static const char* skip[] = {"cui_subtab", "cui_layout", "cui_panel_w", "cui_off_x", "cui_off_y", "cui_columns", "cui_sub_mode", "cui_popup_outside",
                                  "cui_popup_primary_in", "cui_auto_more", "cui_more_label", "cui_title1", "cui_title2", "cui_tag_text", "cui_coins",
-                                 "cui_pause", "cui_pause_title", "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w",
+                                 "cui_pause", "cui_pause_title", "cui_hint", "cui_back_btn", "cui_header", "cui_tag", "cui_primary_place", "cui_scale", "cui_popup_w", "cui_primary_w", "cui_primary_side", "cui_native_hint",
                                  "menu_key", "menu_scale", "menu_w", "menu_h", "menu_side", "menu_status",
                                  "menu_style", "menu_rows", "menu_tab_h", "menu_tab_look", "menu_group_caps", "menu_groups", "menu_group0", "menu_group1", "menu_group2", "menu_group3", "menu_group4", "menu_side_right", "menu_hide", "menu_order", "menu_font", "menu_row", "menu_gap"};
     for (auto s : skip) if (!strcmp(k, s)) return true;

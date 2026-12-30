@@ -1,6 +1,6 @@
 // The map, the rewind, the rules and the log without the game: world.cpp, and the real features_world.inl and features_guide.inl against a small
 // imitation of a level. It checks our logic; it says nothing about how the real level behaves.
-//   g++ -O1 -std=c++20 -DNOMINMAX -DUNICODE -Isrc -static tests/world_test.cpp src/world.cpp src/guide.cpp src/state.cpp src/log.cpp -luser32 -o world_test.exe
+//   g++ -O1 -std=c++20 -DNOMINMAX -DUNICODE -Isrc -static tests/world_test.cpp src/world.cpp src/guide.cpp src/nav.cpp src/timer.cpp src/state.cpp src/log.cpp -luser32 -o world_test.exe
 //   world_test <empty folder>
 #include "../src/il2cpp.hpp"
 #include "../src/unity.hpp"
@@ -13,13 +13,14 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 using U::V3;
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(x) do { ++g_checks; if (!(x)) { ++g_failed; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
 // ---------------------------------------------------------------- the runtime and the engine
-struct Obj { Il2CppObject o{}; void* alive = this; char data[256] = {}; V3 pos{0, 0, 0}; bool active = true, enabled = true; };
+struct Obj { Il2CppObject o{}; void* alive = this; char data[2048] = {}; V3 pos{0, 0, 0}; bool active = true, enabled = true; };
 static Obj* Of(void* p) { return reinterpret_cast<Obj*>(p); }
 static Il2CppObject* Raw(Obj* o) { return reinterpret_cast<Il2CppObject*>(o); }
 static std::vector<Il2CppObject*> g_handles{nullptr};
@@ -34,6 +35,7 @@ namespace il2 {
 uint32_t GcNew(Il2CppObject* o) { if (!o) return 0; ++g_live; g_handles.push_back(o); return (uint32_t)g_handles.size() - 1; }
 Il2CppObject* GcGet(uint32_t h) { return h ? g_handles[h] : nullptr; }
 void GcFree(uint32_t h) { if (h) { if (g_handles[h]) --g_live; g_handles[h] = nullptr; } }
+void* Class(const char*, const char*, const char* n) { static std::unordered_map<std::string, int*> m; auto& p = m[n]; if (!p) p = new int(0); return p; }
 }
 namespace U {
 int ActiveSceneIndex() { return g_scene; }
@@ -55,7 +57,23 @@ bool ColliderEnabled(Il2CppObject* o) { return Of(o)->enabled; }
 void SetColliderEnabled(Il2CppObject* o, bool on) { Of(o)->enabled = on; }
 Bounds ColliderBounds(Il2CppObject* o) { V3 p = Of(o) == g_body ? g_playerO->pos : Of(o)->pos; return {p, {0.3f, g_half, 0.3f}}; }
 void AgentWarp(Il2CppObject* a, V3 p) { Of(a)->pos = p; ++g_warps; }
-Il2CppArray* FindObjectsOfType(void*) { static char b[sizeof(Il2CppArray) + 16]; auto* a = reinterpret_cast<Il2CppArray*>(b); a->max_length = g_status ? 1 : 0; a->items[0] = g_status; return a; }
+static std::unordered_map<Il2CppObject*, V3> g_dest; static bool g_hasFloor = true; static int g_asked = 0;
+static std::unordered_map<std::string, int> g_prefs; static std::unordered_map<void*, std::vector<Obj*>> g_found;
+V3 AgentDestination(Il2CppObject* a) { return g_dest[a]; }
+static std::unordered_map<Il2CppObject*, std::vector<Obj*>> g_parts;
+void SetEnabled(Il2CppObject* o, bool on) { Of(o)->enabled = on; }
+Il2CppArray* ComponentsIn(Il2CppObject* go, void*, bool, bool) { static std::vector<char> v; auto& p = g_parts[go]; v.assign(sizeof(Il2CppArray) + 8 * (p.size() + 1), 0); auto* a = reinterpret_cast<Il2CppArray*>(v.data()); a->max_length = p.size(); for (size_t i = 0; i < p.size(); ++i) a->items[i] = p[i]; return a; }
+bool AgentOnMesh(Il2CppObject* a) { return g_dest.count(a) > 0; }
+bool HasFloor() { return g_hasFloor; }
+Il2CppObject* AnyTransform(Il2CppObject* o) { return il2::Alive(o) ? o : nullptr; }
+Il2CppObject* AnyGameObject(Il2CppObject* o) { return o; }
+Il2CppObject* FindGameObject(const char*) { return nullptr; }
+bool ActiveSelf(Il2CppObject* o) { return o && Of(o)->active; }
+int PrefGetInt(const char* k, int def) { auto i = g_prefs.find(k); return i == g_prefs.end() ? def : i->second; }
+Il2CppArray* FindObjectsOfType(void* k) {
+    if (auto it = g_found.find(k); it != g_found.end()) { static std::vector<char> v; v.assign(sizeof(Il2CppArray) + 8 * (it->second.size() + 1), 0); auto* a = reinterpret_cast<Il2CppArray*>(v.data()); a->max_length = it->second.size(); for (size_t i = 0; i < it->second.size(); ++i) a->items[i] = it->second[i]; return a; }
+    if (k != (void*)1) return nullptr;
+    static char b[sizeof(Il2CppArray) + 16]; auto* a = reinterpret_cast<Il2CppArray*>(b); a->max_length = g_status ? 1 : 0; a->items[0] = g_status; return a; }
 }
 static bool g_keys[256];
 namespace {
@@ -72,6 +90,14 @@ std::vector<ItemCache> g_items;
 unsigned g_autoMask = 0;
 namespace pvp { bool on = false, over = false, cheated = false; bool On() { return on; } }
 bool g_needItems = false;
+const char *GAME = "", *UI_DLL = "";
+bool God() { return g_cfg.god; }
+bool Invis() { return g_cfg.invisible; }
+bool Frozen() { return g_cfg.freezeEnemies; }
+bool Fast() { return g_cfg.speed; }
+template <typename T> bool Hook(void* t, void*, T**) { return t != nullptr; }
+namespace co { static int escaped = -1; void Escaped(int e) { escaped = e; } bool Wants() { return false; } }
+#include "../src/features_timer.inl"
 #include "../src/features_world.inl"
 int g_inHand = -1, g_gives = 0;
 namespace items { int HeldNow() { return g_inHand; } void Give(int i) { g_inHand = i; ++g_gives; } }
@@ -80,6 +106,7 @@ static int g_game = -1, g_games = 0;
 void ActionGame(int act) { g_game = act; ++g_games; }
 namespace {
 #include "../src/features_guide.inl"
+#include "../src/features_nav.inl"
 }
 using namespace world;
 
@@ -332,13 +359,16 @@ static void GuideGame() {
     for (int i = 0; i < 20000; ++i) {
         hero.pos = hero.pos + V3{Rnd(-0.3f, 0.3f), Rnd(-0.02f, 0.02f), Rnd(-0.3f, 0.3f)};
         if (rand() % 40 == 0) body.enabled = rand() % 4; if (rand() % 80 == 0) g_inGame = rand() % 5; if (rand() % 90 == 0) il2::At<bool>(Raw(&status_), off_killed) = rand() % 4 == 0; if (rand() % 50 == 0) g_ts = rand() % 4 ? 1.f : 0.f;
-        if (rand() % 20 == 0) gd::Do(rand() % 9, rand() % 60 - 2, rand() % 2 ? "Strange Thing" : ""); if (rand() % 60 == 0) { g_menuOpen = rand() % 2; g_cfg.tab = rand() % 21; g_cfg.caughtAct = rand() % 3; g_cfg.momentSlot = rand() % 3; }
+        if (rand() % 20 == 0) gd::Do(rand() % 9, rand() % 60 - 2, rand() % 2 ? "Strange Thing" : ""); if (rand() % 60 == 0) { g_menuOpen = rand() % 2; g_cfg.tab = rand() % 25; g_cfg.caughtAct = rand() % 3; g_cfg.momentSlot = rand() % 3; }
         if (rand() % 90 == 0) { guide::Route q; for (int k = rand() % 6; k-- > 0;) q.steps.push_back({rand() % 3, kGameItems[rand() % kGameItemCount].key, "", {Rnd(-5, 5), 0, Rnd(-5, 5)}}); gd::walk.Set(q, rand() % 2); }
         if (rand() % 15 == 0) g_inHand = rand() % (kGameItemCount + 1) - 1; if (rand() % 30 == 0) box.active = rand() % 2; if (rand() % 300 == 0) { box2.alive = rand() % 2 ? &box2 : nullptr; }
         bool was = body.enabled; GStep(0.03f); if (body.enabled != was || !(std::fabs(hero.pos.x) < 1e4f)) { ++g_failed; printf("FAIL: guide step %d\n", i); break; }
     }
     CHECK(g_live <= live + 2 && g_badMove == 0);
 }
+
+#include "nav_test.inl"
+#include "timer_test.inl"
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -348,6 +378,10 @@ int main(int argc, char** argv) {
     Game();
     GuideLogic();
     GuideGame();
+    NavLogic();
+    NavGame();
+    TimerLogic();
+    TimerGame();
     printf("world: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

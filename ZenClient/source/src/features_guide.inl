@@ -12,6 +12,9 @@ uintptr_t player = 0;
 float heldT = 0, thingT = 0, free = 0, restartT = -1, speed = 0, top = 0, wayT = 0, way = 0;
 bool started = false, caught = false, wasKilled = false;
 P3 was;
+struct Other { bool on = false, first = false; P3 p; std::string name; int from = 0; } other;      // a goal of features_nav.inl; first: before everything else
+struct Goal { bool on = false; P3 p; std::string name; int from = 0; } goal;                  // where the pointer leads now
+bool wantThings = false;                // the escapes look for things too
 long long tick = 0;
 
 bool Finding() { return findItem >= 0 || !findName.empty(); }
@@ -98,6 +101,7 @@ void Tick() {
         player = wr::player;
         walk.Reset(); things.clear();
         findItem = held = -1; findName.clear();
+        other = {}; goal = {};
         started = caught = wasKilled = false; free = speed = top = way = wayT = 0; restartT = -1; was = wr::me;
         g_needItems = false;
         if (!player) { std::lock_guard<std::mutex> lk(guide::g_guide.m); auto& s = guide::g_guide; s.live = false; s.cur = 0; s.held = -1; s.speed = s.top = 0; s.target = {}; s.things.clear(); }
@@ -139,28 +143,32 @@ void Tick() {
 
     // ---- things in the level: only while somebody looks for them
     const guide::Step* now = route ? walk.Now() : nullptr;
-    const bool look = g_menuOpen && (c.tab == kTabFindId || c.tab == kTabRouteId);
-    g_needItems = look || Finding() || (now && now->kind == guide::SK_Item && (c.guideOn || c.routePanel));
+    const bool look = g_menuOpen && (c.tab == kTabFindId || c.tab == kTabRouteId || c.tab == kTabEscapeId);
+    g_needItems = look || wantThings || Finding() || (now && now->kind == guide::SK_Item && (c.guideOn || c.routePanel));
     if ((thingT -= dt) <= 0) { thingT = 0.25f; if (g_needItems) Collect(); else things.clear(); }
 
     // ---- the goal
     guide::Target t;
     int want = -1; std::string label;
-    if (Finding()) {
+    goal = {};
+    auto lead = [&](P3 p, int from) { t.has = true; Aim(t, p); goal = {true, p, t.name, from}; };
+    if (other.on && other.first) { t.name = other.name; lead(other.p, other.from); }
+    else if (Finding()) {
         want = findItem; label = findName; t.manual = true;
         t.name = want >= 0 ? kGameItems[want].name : findName;
     } else if (now) {
         t.name = guide::StepName(*now);
         if (now->kind == guide::SK_Item) want = guide::ItemOfKey(now->item);
-        else if (now->kind == guide::SK_Place) { t.has = true; Aim(t, now->p); }
-    }
+        else if (now->kind == guide::SK_Place) lead(now->p, nav::GF_Route);
+        else if (other.on) { t.name = other.name; lead(other.p, other.from); }
+    } else if (other.on) { t.name = other.name; lead(other.p, other.from); }
     if (want >= 0 || !label.empty()) {
         auto it = std::find_if(things.begin(), things.end(), [&](auto& x) { return want >= 0 ? x.item == want : x.label == label; });
         t.has = it != things.end(); t.missing = !t.has;
-        if (t.has) Aim(t, it->p);
+        if (t.has) lead(it->p, t.manual ? nav::GF_Find : nav::GF_Route);
         if (t.manual && ((want >= 0 && held == want) || (want < 0 && t.has && t.dist < 1.6f))) {
             Say("Найдено: " + t.name, TK_Success);
-            findItem = -1; findName.clear(); t = {};
+            findItem = -1; findName.clear(); t = {}; goal = {};
         }
     }
     std::lock_guard<std::mutex> lk(guide::g_guide.m);

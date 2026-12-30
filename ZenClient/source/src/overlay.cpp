@@ -5,6 +5,7 @@
 #include "features.hpp"
 #include "log.hpp"
 #include "blur.hpp"
+#include "picture.hpp"
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -307,6 +308,7 @@ void Render(IDXGISwapChain* sc) {
         int ok = BlurPrepare(g_dev, g_ctx, (int)g_bbW, (int)g_bbH, (int)g_bbFmt);
         if (ok != told) { told = ok; LOG("blur: %s", ok ? "ready" : "not available, plain colours are used"); }
     }
+    PictureDevice(g_dev);
     UiFrame(dt);
     ImGui::Render();
 

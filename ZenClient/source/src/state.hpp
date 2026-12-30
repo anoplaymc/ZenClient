@@ -19,8 +19,16 @@ enum BindAct { BA_Restart = 0, BA_Pause, BA_ToMenu,             // actions of th
                BA_FullBright, BA_Hitboxes, BA_Radar, BA_Hud, BA_Clean,
                BA_Rewind, BA_Mark, BA_Return,
                BA_StepNext, BA_StepBack, BA_Guide, BA_MomentSave, BA_MomentLoad, BA_Crosshair,
+               BA_Navi, BA_HideWay, BA_Helper, BA_FoeWays, BA_Ghost, BA_GhostStart, BA_Widgets, BA_Timer, BA_Native,
+               BA_NetChat, BA_NetPing,
                BA_Slot1, BA_Slot2, BA_Slot3, BA_Slot4, BA_Slot5, BA_Slot6, BA_Count };
 inline constexpr int kSlots = 6;
+
+// Widgets of the "Студия HUD" tab, and the older blocks that can be put anywhere too.
+enum { WG_Compass = 0, WG_Map, WG_Foes, WG_Escape, WG_Turn, WG_Use, WG_Ghost, WG_Timer };
+inline constexpr int WG_Count = 8, PL_Count = 5;
+struct Widget { bool on = false, accent = true, back = true; int look = 0; float x = -1.f, y = -1.f, scale = 1.f, alpha = 0.85f; float col[3] = {1.f, 1.f, 1.f}; };      // x, y: 0..1 of the free screen, -1 the usual place
+enum { PL_Hud = 0, PL_Radar, PL_Route, PL_Keys, PL_Speed };
 
 struct Config {
     // Client
@@ -74,13 +82,22 @@ struct Config {
     // elements
     int cuiBtnStyle = 0;           // 0 card, 1 flat, 2 outline, 3 pill, 4 minimal, 5 glass, 6 gradient, 7 neon, 8 line
     float cuiItemH = 46.f, cuiGap = 7.f, cuiRadius = 12.f, cuiItemAlpha = 0.85f;
-    int cuiAlign = 0;              // text: 0 left, 1 centre
+    int cuiAlign = 0;              // text: 0 left, 1 centre, 2 right
     bool cuiArrows = true, cuiBar = true, cuiHoverShift = true, cuiGroups = true;
     // primary (Play / Start)
     int cuiPrimaryPlace = 0;       // 0 pinned at the bottom, 1 top of the list, 2 in the game's order
     int cuiPrimaryStyle = 0;       // 0 fill, 1 gradient, 2 outline, 3 neon
     float cuiPrimaryH = 54.f;
     bool cuiPulse = false;
+    int cuiPrimaryEdge = 0;        // outline: 0 as the style has it, 1 none, 2 own
+    float cuiPrimaryEdgeW = 2.f, cuiPrimaryLine[3] = {1.f, 1.f, 1.f};
+    bool cuiPrimaryGlow = true;    // light around it under the cursor
+    int cuiPrimaryAlign = 0;       // text: 0 as before, 1 left, 2 centre, 3 right
+    float cuiPrimaryText = 1.f, cuiPrimaryW = 1.f;
+    int cuiPrimarySide = 1;        // a narrow one: 0 left, 1 centre, 2 right
+    bool cuiPrimaryOwnR = false; float cuiPrimaryRadius = 12.f;
+    bool cuiItemEdge = true, cuiPanelEdge = true, cuiTopLine = true, cuiLine = true;   // outlines: buttons, panel and popups; accent strip; line above the pinned buttons
+    bool cuiNativeHint = true;     // tell that the game's own look is shown
     // sub-screens & popups
     int cuiSubMode = 0;            // screens deeper than the first: 0 list, 1 popup, 2 bottom sheet, 3 side drawer
     int cuiPopupAnim = 0;          // 0 scale, 1 slide up, 2 spring, 3 fade, 4 from the side
@@ -157,7 +174,7 @@ struct Config {
     bool blurMenu = true, blurCui = true, blurToast = true, blurHud = false;
     bool blurBack = false;         // the whole game behind the open menu
     // ---- game modes
-    int pvpMode = 0;               // GameModeId (modes.hpp) chosen in the menu
+    int pvpMode = 0;               // GameModeId (modes.hpp) chosen in the mode tab, the short ones only
     int pvpBestWave = 0, pvpBestKills = 0;      // records
     float pvpBestTime = 0.f;
     int pvpLevel = 1;              // enemies: speed, reaction and sight: the game's difficulty 0..5
@@ -169,6 +186,20 @@ struct Config {
     bool pvpGrab = false;          // he can also grab the player up close
     bool pvpHeal = true;           // a won round restores the health
     bool pvpFx = true;             // red edges and the hit mark
+    // ---- the first tab; homeHide: bits of kHome
+    bool homeQuick = true, homeTabs = true, homeInfo = true; int homeFirst = 0, homeHide = 0;
+    // ---- playing together
+    int netAccess = 0, netSize = 4; bool netAuto = true, netInvites = true, netToasts = true;       // access: steam::Access
+    bool netDoors = true, netItems = true, netPuzzles = true, netFoes = true, netEscape = true;      // what the host shares
+    int netHat = 0; bool netAccent = true; float netCol[3] = {0.27f, 0.87f, 0.55f};                  // how the friends see me
+    int netFigure = 0; float netGlow = 0.30f, netTall = 1.f, netWide = 1.f;      // 0 a body in the house, 1 drawn over the walls, 2 only the name
+    bool netTag = true, netTagOwn = true, netTagDist = true, netTagItem = true, netTagState = true, netArrow = true; float netTagScale = 1.f, netTagFar = 60.f;
+    float netPingTime = 8.f; bool netPingBeam = true;
+    bool netDays = false;                  // the host's rule: the days of a shared run do not end
+    // the window of the party beside the custom main menu; side: 0 by itself, 1 right, 2 left; align: 0 top, 1 middle, 2 bottom
+    int partyStyle = 0; float partyStripW = 72.f, partyStripSpeed = 14.f, partyStripStay = 0.2f; bool partyPin = false, partyStripPals = true;      // style: 0 a window, 1 a strip that opens under the mouse
+    bool partyOn = true, partyPause = false, partyOpen = true, partyPics = true, partyRound = true, partyEdge = true, partyPing = true, partyFriends = true, partyChat = true; int partySide = 0, partyAlign = 0, partyRows = 5; float partyScale = 1.f, partyW = 340.f, partyAlpha = 0.9f, partyRadius = 16.f;
+    bool netChatOn = true, netChatBack = true; int netChatPos = 0, netChatRows = 6; float netChatTime = 9.f, netChatScale = 1.f, netChatAlpha = 0.85f;      // pos: bit 0 at the top, bit 1 on the right
     // ---- map, rewind, rules, sense
     bool worldLog = true;          // the map and the log of the runs are kept
     float rewindSpeed = 3.f; bool rewindFoes = true;
@@ -197,6 +228,27 @@ struct Config {
     std::string keysOwn = "E";
     bool speedOn = false, speedTop = true, speedBar = true, speedAccent = true; int speedPos = 0;     // 0 under the crosshair, 1 at the bottom
     float speedScale = 1.f, speedOff = 60.f, speedCol[3] = {1.f, 1.f, 1.f};
+    // ---- the way over the floor, the plans of the enemies, hiding places
+    bool navOn = true, navAccent = true, navAvoid = true, navEnd = true; int navStyle = 0;       // 0 chevrons, 1 ribbon, 2 dots, 3 line
+    float navCol[3] = {0.35f, 0.85f, 1.f}, navWidth = 1.f, navAlpha = 0.85f, navSpeed = 1.f, navFar = 30.f, navAvoidR = 8.f;
+    bool foeWay = false, foeDest = true, foeLook = false, foeState = false, foeMain = true, foeStateCol = true; float foeAlpha = 0.7f, foeFar = 40.f;
+    bool hideShow = false; float hideFar = 15.f, hideCol[3] = {0.72f, 0.55f, 1.f};
+    // ---- the escapes
+    int escExit = 0; bool escHelp = false, escTell = true;      // escExit: 0 the best one, then nav::Exit + 1
+    // ---- the ghost
+    bool ghostRec = true, ghostOn = false, ghostLoop = false, ghostTrail = true, ghostLabel = true, ghostAccent = false; int ghostLook = 0; std::string ghostFile;     // 0 a figure, 1 a pillar, 2 an orb
+    float ghostSec = 4.f, ghostAlpha = 0.6f, ghostCol[3] = {0.45f, 0.80f, 1.f};
+    // ---- the edges of the screen warn of an enemy
+    bool dangOn = false, dangPulse = true, dangState = true; int dangStyle = 0; float dangDist = 14.f, dangPower = 0.7f, dangCol[3] = {1.f, 0.22f, 0.28f};      // 0 all the edges, 1 a frame, 2 the side where the enemy is
+    // ---- widgets
+    Widget wid[WG_Count] = {{}, {}, {}, {}, {}, {}, {}, {true}};      // only the timer is there from the start
+    bool wdTheme = true, wdAlarm = true; float wdTint = 0.14f, wdEdge = 0.40f, wdRound = 1.f;      // theme: everything in the accent colour, otherwise a colour for every meaning; alarm: a hunting enemy stays red
+    int tmDigits = 2, tmSplits = 3; bool tmLabel = true, tmBest = true, tmBar = true, tmGrad = true, tmHideGame = true; float tmGlow = 0.45f;
+    float place[PL_Count][2] = {{-1.f, -1.f}, {-1.f, -1.f}, {-1.f, -1.f}, {-1.f, -1.f}, {-1.f, -1.f}};
+    float cmpW = 560.f, cmpView = 180.f; bool cmpFoes = true, cmpItems = false, cmpMarks = true, cmpHide = false, cmpGoal = true;
+    float mapSize = 220.f, mapRange = 18.f; bool mapTurn = true, mapItems = true, mapFoes = true;
+    int foesMost = 3, escRows = 4;
+    bool hudSnap = true;
     // ---- watermark
     int wmPos = 0;                 // 0 top centre, 1 top left, 2 top right, 3 bottom left, 4 bottom centre, 5 bottom right
     int wmStyle = 0;               // 0 pill, 1 rectangle, 2 text only, 3 a capsule for each element, 4 a bar across the screen
@@ -325,6 +377,7 @@ struct UiElem {
     bool external = false; // opens a game screen shown without the custom UI (Game Jolt)
     bool enabled = true;   // false: shown, but cannot be pressed at the moment
     bool back = false;     // leaves this screen (pause menu)
+    bool native = false;   // a press: show what it opens in the game's own look
     std::string note;      // value on the right side of a button
 };
 
@@ -358,7 +411,7 @@ struct Snapshot {
     std::vector<UiElem> ui;
     std::vector<std::string> uiTexts;   // texts of the pause screen; "name\tvalue" = two columns
     bool uiLoading = false;
-    bool uiSuspended = false;           // custom UI temporarily hidden (e.g. Game Jolt panel)
+    bool uiSuspended = false;           // custom UI temporarily hidden: a screen in the game's own look
 };
 extern Snapshot g_snap;
 
@@ -382,6 +435,21 @@ void CuiResetSettings();        // custom UI settings back to defaults (rules ar
 
 // ---------- custom UI rules (render thread only) ----------
 enum CuiPlace { CP_Auto = 0, CP_List, CP_Pinned, CP_More, CP_Hidden };
+// Own look of one element. The defaults mean "like all the others".
+struct CuiLook {
+    int style = -1;                // 0..8 like Config::cuiBtnStyle, 9..12 like Config::cuiPrimaryStyle
+    int edge = 0;                  // outline: 1 none, 2 own
+    int align = -1, side = 0;      // text: left, centre, right; a narrow element: left, centre, right
+    int icon = 0;                  // kLookIcons (ui_buttons.inl)
+    int glow = -1, shadow = -1, arrow = -1, bar = -1;    // 0 off, 1 on
+    float edgeW = 2.f, radius = -1.f, height = 0.f, width = 1.f, text = 1.f, alpha = 1.f, gap = 0.f;   // gap: space above
+    bool fillOn = false, textOn = false, edgeOn = false, accOn = false;
+    float fill[3] = {0.09f, 0.10f, 0.13f}, textCol[3] = {0.93f, 0.94f, 0.95f}, edgeCol[3] = {1.f, 1.f, 1.f}, acc[3] = {0.27f, 0.87f, 0.55f};
+    std::string sub;               // small second line
+    bool operator==(const CuiLook&) const = default;
+};
+std::string LookText(const CuiLook& l);          // "style:3;edge:1", only what differs from the defaults
+CuiLook LookParse(const std::string& s);
 struct CuiElemRule {
     int place = CP_Auto;
     int order = 0;                 // lower = higher in the list
@@ -389,11 +457,26 @@ struct CuiElemRule {
     bool wide = false;             // full row in grid layouts
     std::string orig;              // the game's label (for the rules list)
     std::string label;             // custom label (empty = original)
+    bool native = false;           // a button: what it opens is shown in the game's own look
+    CuiLook look;
 };
 struct CuiPageRule {
     int mode = -1;                 // -1 = global setting, otherwise like Config::cuiSubMode
     std::string title;
 };
+// The user's own button of the custom menu. Its place and look are an ordinary rule with the key CuiButtonKey(id).
+enum CuiAct { CA_Tab = 0, CA_Bind, CA_Mode, CA_Config, CA_Text, CA_Line, CA_Count };
+struct CuiButton {
+    int id = 0;
+    int where = 0;                 // first screen of: 0 the main menu, 1 the pause menu, 2 both
+    int act = CA_Tab, arg = 0;     // arg: tab or game mode
+    std::string label, text;       // text: key of the bind ("bind_god") or name of the config
+    bool operator==(const CuiButton&) const = default;
+};
+inline constexpr int kMaxButtons = 24;
+extern std::vector<CuiButton> g_cuiButtons;
+inline std::string CuiButtonKey(int id) { return "btn" + std::to_string(id); }
+int CuiButtonNewId();
 #include <map>
 extern std::map<std::string, CuiElemRule> g_cuiRules;   // key: hash of kind|group|label
 extern std::map<std::string, CuiPageRule> g_cuiPages;   // key: hash of the screen's main group
@@ -410,6 +493,7 @@ struct ConfigData {                      // a parsed config that is not applied 
     Config cfg;
     std::map<std::string, CuiElemRule> rules;
     std::map<std::string, CuiPageRule> pages;
+    std::vector<CuiButton> buttons;
     std::string name, description;
 };
 struct SettingDiff { std::string key, label, a, b; };

@@ -26,6 +26,7 @@ extern Classes C;
 bool Init();
 
 Il2CppArray* FindObjectsOfType(void* klass);
+Il2CppArray* FindAll(void* klass);                         // those that are switched off as well
 std::string Name(Il2CppObject* obj);
 
 Il2CppObject* TransformOf(Il2CppObject* comp);
@@ -82,6 +83,13 @@ void Quit();
 
 void AgentStop(Il2CppObject* agent, bool stop);
 void AgentWarp(Il2CppObject* agent, V3 p);
+V3 AgentDestination(Il2CppObject* agent);
+bool AgentOnMesh(Il2CppObject* agent);
+bool HasFloor();                                     // the game can be asked about the floor its enemies walk on
+bool FloorAt(V3 from, float radius, V3& hit);        // the nearest point of that floor
+Il2CppObject* AnyTransform(Il2CppObject* o);         // of a GameObject or of a component
+Il2CppObject* AnyGameObject(Il2CppObject* o);
+Il2CppObject* FindGameObject(const char* name);      // an active one
 void AnimatorSpeed(Il2CppObject* anim, float s);
 
 // UI

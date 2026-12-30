@@ -70,6 +70,7 @@ void ModeArt(ImDrawList* dl, ImVec2 a, ImVec2 b, int m) {
 }
 
 // ------------------------------------------------------------------ the card
+bool Confirming(const std::string& id); bool ConfirmClick(const std::string& id);
 void ModeCard(int& m) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     static float slide = 0.f;           // 1 → 0 after leafing, sign = direction
@@ -79,7 +80,7 @@ void ModeCard(int& m) {
     const GameModeDef& d = kGameModes[shown];
     // the tallest description sets the height: the settings below stay in place while leafing
     float textH = 0.f;
-    for (auto& g : kGameModes) textH = std::max(textH, WrappedHeight(F_Small, g.desc, w - pad * 2));
+    for (int i = 0; i < GM_Count; ++i) textH = std::max(textH, WrappedHeight(F_Small, kGameModes[i].desc, w - pad * 2));
     float h = artH + 48 * S + textH + 34 * S;
     ImVec2 p = ImGui::GetCursorScreenPos(), b(p.x + w, p.y + h);
     Card(dl, p, b, 0.f, true, 14.f);
@@ -92,7 +93,7 @@ void ModeCard(int& m) {
     dl->PushClipRect(p, b, true);
     ModeArt(dl, ImVec2(p.x + dx, p.y), ImVec2(b.x + dx, p.y + artH), shown);
     float y = p.y + artH + 12 * S;
-    char n[16]; snprintf(n, sizeof n, "%d / %d", shown + 1, (int)GM_Count);
+    char n[16]; snprintf(n, sizeof n, "%d / %d", shown + 1, GM_Count);
     TextFit(dl, F_Title, ImVec2(p.x + pad + dx, y), C_TEXT, d.name, w - pad * 2 - 50 * S);
     TextWrapped(dl, F_Small, ImVec2(p.x + pad + dx, y + 30 * S), C_DIM, d.desc, w - pad * 2);
     Text(dl, F_Small, ImVec2(p.x + pad + dx, b.y - 26 * S), Accent(), ModeRecord(shown).c_str());
@@ -122,13 +123,13 @@ void TabModes() {
     int playing;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); on = g_snap.pvp.on; playing = g_snap.pvp.mode; inGame = g_snap.inGame; inMenu = g_snap.inMainMenu; }
     SectionLabel("ВЫБЕРИТЕ РЕЖИМ");
-    ModeCard(c.pvpMode);
+    c.pvpMode = std::clamp(c.pvpMode, 0, GM_Count - 1); ModeCard(c.pvpMode);
     const int m = c.pvpMode;
     const GameModeDef& d = kGameModes[m];
     float w = ImGui::GetContentRegionAvail().x, bw = on ? (w - 8 * S) * 0.5f : w;
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (Button("pvpgo", on && playing == m ? "Начать заново" : "Играть", ImVec2(bw, 46 * S), true, F_Semi)) {
-        if (inGame || inMenu) { ActionPvp(true); UiSetMenuOpen(false); }
+        if (inGame || inMenu) { ActionPvp(true, m); UiSetMenuOpen(false); }
         else Toast("Подождите, пока игра загрузится", TK_Warning, TC_Game);
     }
     if (on) {

@@ -47,6 +47,7 @@ API(void, il2cpp_thread_detach, (void* thread))
 API(void*, il2cpp_field_get_type, (void* field))
 API(void*, il2cpp_class_get_nested_types, (void* klass, void** iter))
 API(Il2CppObject*, il2cpp_object_new, (void* klass))
+API(Il2CppArray*, il2cpp_array_new, (void* elementClass, uintptr_t n))      // optional
 #undef API
 
 static void* g_domain = nullptr;
@@ -76,6 +77,7 @@ bool Init() {
     L(il2cpp_image_get_class_count); L(il2cpp_class_get_fields); L(il2cpp_field_get_name); L(il2cpp_image_get_class);
     L(il2cpp_field_get_type); L(il2cpp_class_get_nested_types); L(il2cpp_object_new);
 #undef L
+    Load(ga, il2cpp_array_new, "il2cpp_array_new");
     if (!ok) return false;
     // il2cpp_domain_get() lazily creates the domain, so calling it before the runtime has started
     // corrupts initialisation. il2cpp_get_corlib() is a plain getter that becomes non-null during
@@ -198,6 +200,9 @@ std::string ToUtf8(Il2CppString* s) {
 }
 
 Il2CppObject* New(void* klass) { return klass ? il2cpp_object_new(klass) : nullptr; }
+
+bool HasArrays() { return il2cpp_array_new != nullptr; }
+Il2CppArray* ArrayNew(void* k, size_t n) { return k && il2cpp_array_new ? il2cpp_array_new(k, n) : nullptr; }
 
 Il2CppObject* TypeObject(void* klass) { return klass ? il2cpp_type_get_object(il2cpp_class_get_type(klass)) : nullptr; }
 

@@ -64,6 +64,7 @@ void Give(int i) {
     if (il2::At<bool>(st, off_killed) || il2::At<bool>(st, O.jump) || !U::ActiveInHierarchy(U::GameObjectOf(pick))) { say("Сейчас взять предмет нельзя, подождите начала дня", TK_Warning); return; }
     Il2CppObject* hand = HandOf(pick, i);
     if (!hand) { say(std::string("Этого предмета нет на уровне: ") + d.name, TK_Error); return; }
+    ti::Cheat();
     if (pvp::On()) pvp::cheated |= !pvp::over;          // no records with items out of nowhere
     if (U::ActiveSelf(hand)) {
         say(std::string(Charge(pick, d.key) ? "Заряжено: " : "Уже в руках: ") + d.name, TK_Info);

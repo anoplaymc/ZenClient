@@ -44,7 +44,7 @@ bool Allowed() {
     Toast(g_inGame ? "Сейчас нельзя: персонаж спит, прячется или пойман" : "Работает только во время забега", TK_Warning, TC_Game);
     return false;
 }
-void Cheat() { if (pvp::On()) pvp::cheated |= !pvp::over; }
+void Cheat() { ti::Cheat(); if (pvp::On()) pvp::cheated |= !pvp::over; }
 bool Go(P3 to) {
     if (!Allowed()) return false;
     Cheat();

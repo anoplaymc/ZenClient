@@ -15,7 +15,7 @@ std::string Dir() { return g_baseDir + "configs\\world\\"; }
 float Dist(P3 a, P3 b) { float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return std::sqrt(x * x + y * y + z * z); }
 static bool Sane(P3 p) { return std::fabs(p.x) < 5000 && std::fabs(p.y) < 5000 && std::fabs(p.z) < 5000; }      // false for NaN as well
 
-static bool WriteAll(const std::string& path, const std::string& text) {
+bool WriteAll(const std::string& path, const std::string& text) {
     CreateDirectoryW(WidePath(g_baseDir + "configs").c_str(), nullptr);
     CreateDirectoryW(WidePath(Dir()).c_str(), nullptr);
     return WriteFileUtf8(path, text);

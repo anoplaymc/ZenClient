@@ -58,6 +58,12 @@ void (*f_PrefSave)(const MethodInfo*);
 int (*f_NameToLayer)(Il2CppString*, const MethodInfo*);
 void (*f_AgentSetStopped)(Il2CppObject*, bool, const MethodInfo*);
 bool (*f_AgentWarp)(Il2CppObject*, V3, const MethodInfo*);
+struct FloorHit { V3 pos, normal; float dist; int mask, hit; };       // UnityEngine.AI.NavMeshHit
+V3 (*f_AgentDest)(Il2CppObject*, const MethodInfo*);
+bool (*f_AgentOnMesh)(Il2CppObject*, const MethodInfo*);
+bool (*f_SamplePosition)(V3, FloorHit*, float, int, const MethodInfo*);
+Il2CppObject* (*f_GoTransform)(Il2CppObject*, const MethodInfo*);
+Il2CppObject* (*f_GoFind)(Il2CppString*, const MethodInfo*);
 void (*f_AnimSetSpeed)(Il2CppObject*, float, const MethodInfo*);
 bool (*f_IsInteractable)(Il2CppObject*, const MethodInfo*);
 Il2CppObject* (*f_ButtonOnClick)(Il2CppObject*, const MethodInfo*);
@@ -185,6 +191,11 @@ bool Init() {
     R(f_NameToLayer, layerMask, "NameToLayer", 1);
     R(f_AgentSetStopped, C.NavMeshAgent, "set_isStopped", 1);
     R(f_AgentWarp, C.NavMeshAgent, "Warp", 1);
+    R(f_AgentDest, C.NavMeshAgent, "get_destination", 0);
+    R(f_AgentOnMesh, C.NavMeshAgent, "get_isOnNavMesh", 0);
+    R(f_SamplePosition, il2::Class(AI, "UnityEngine.AI", "NavMesh"), "SamplePosition", 4);
+    R(f_GoTransform, C.GameObject, "get_transform", 0);
+    R(f_GoFind, C.GameObject, "Find", 1);
     R(f_AnimSetSpeed, C.Animator, "set_speed", 1);
     R(f_IsInteractable, C.Selectable, "IsInteractable", 0);
     R(f_ButtonOnClick, C.Button, "get_onClick", 0);
@@ -214,6 +225,7 @@ Il2CppArray* FindObjectsOfType(void* klass) {
     if (!t) return nullptr;
     return i_FindObjectsOfType(t, false);
 }
+Il2CppArray* FindAll(void* klass) { Il2CppObject* t = il2::TypeObject(klass); return t ? i_FindObjectsOfType(t, true) : nullptr; }
 
 std::string Name(Il2CppObject* o) { return il2::Alive(o) && f_GetName ? il2::ToUtf8(f_GetName(o, nullptr)) : std::string(); }
 Il2CppObject* TransformOf(Il2CppObject* c) { return il2::Alive(c) ? f_GetTransform(c, nullptr) : nullptr; }
@@ -319,6 +331,20 @@ void Quit() { il2::Invoke(m_Quit, nullptr, nullptr); }
 
 void AgentStop(Il2CppObject* a, bool s) { if (il2::Alive(a) && f_AgentSetStopped && U::Enabled(a)) f_AgentSetStopped(a, s, nullptr); }
 void AgentWarp(Il2CppObject* a, V3 p) { if (il2::Alive(a) && f_AgentWarp) f_AgentWarp(a, p, nullptr); }
+V3 AgentDestination(Il2CppObject* a) { return f_AgentDest && a ? f_AgentDest(a, nullptr) : V3{0, 0, 0}; }
+bool AgentOnMesh(Il2CppObject* a) { return f_AgentDest && f_AgentOnMesh && a && f_AgentOnMesh(a, nullptr); }
+bool HasFloor() { return f_SamplePosition != nullptr; }
+bool FloorAt(V3 from, float radius, V3& hit) {
+    if (!f_SamplePosition) return false;
+    FloorHit h{};
+    if (!f_SamplePosition(from, &h, radius, -1, nullptr)) return false;
+    hit = h.pos;
+    return true;
+}
+static bool IsGameObject(Il2CppObject* o) { return o->klass == C.GameObject; }
+Il2CppObject* AnyTransform(Il2CppObject* o) { return !il2::Alive(o) ? nullptr : !IsGameObject(o) ? TransformOf(o) : f_GoTransform ? f_GoTransform(o, nullptr) : nullptr; }
+Il2CppObject* AnyGameObject(Il2CppObject* o) { return !il2::Alive(o) ? nullptr : IsGameObject(o) ? o : GameObjectOf(o); }
+Il2CppObject* FindGameObject(const char* name) { return f_GoFind ? f_GoFind(il2::Str(name), nullptr) : nullptr; }
 void AnimatorSpeed(Il2CppObject* a, float s) { if (il2::Alive(a) && f_AnimSetSpeed) f_AnimSetSpeed(a, s, nullptr); }
 
 bool Interactable(Il2CppObject* s) { return il2::Alive(s) && f_IsInteractable(s, nullptr); }

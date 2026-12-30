@@ -589,7 +589,7 @@ void TabOverlay() {
 // ================================================================== over the game
 void DrawRoutePanel(ImDrawList* dl, ImVec2 disp, bool inGame) {
     const Config& c = g_cfg;
-    const bool look = g_open && g_cfg.tab == kTabRoute;                  // the tab shows it outside of a run too
+    const bool look = g_open && (g_cfg.tab == kTabRoute || g_hudEdit);                  // the tab shows it outside of a run too
     static float anim = 0.f;
     int k = RouteIndex(), cur;
     { std::lock_guard<std::mutex> lk(guide::g_guide.m); cur = guide::g_guide.cur; }
@@ -615,7 +615,9 @@ void DrawRoutePanel(ImDrawList* dl, ImVec2 disp, bool inGame) {
     static float sw = 0.f, sh = 0.f;
     sw = sw <= 0 ? w : Approach(sw, w, 14.f); sh = sh <= 0 ? h : Approach(sh, h, 14.f);
     const bool left = c.routePos == 0 || c.routePos == 2;
-    const float e = EaseOut(anim), y = TakeEdge(CornerEdge(c.routePos), sh, disp.y, c.routeOffY * S), x = left ? 12 * S - (1 - e) * 30 * S : disp.x - 12 * S - sw + (1 - e) * 30 * S;
+    const float e = EaseOut(anim); float x, y;
+    if (!Placed(PL_Route, ImVec2(sw, sh), disp, x, y)) { y = TakeEdge(CornerEdge(c.routePos), sh, disp.y, c.routeOffY * S); x = left ? 12 * S - (1 - e) * 30 * S : disp.x - 12 * S - sw + (1 - e) * 30 * S; }
+    Boxed(WG_Count + PL_Route, ImVec2(x, y), ImVec2(x + sw, y + sh));
     const float sa = g_alpha;
     g_alpha = e;
     ImVec2 a(x, y), b(x + sw, y + sh);
@@ -706,22 +708,26 @@ void DrawOverlays(ImDrawList* dl, ImVec2 disp) {
     bool inGame, live; float speed, top;
     { std::lock_guard<std::mutex> lk(g_snap.mtx); inGame = g_snap.inGame && !g_snap.inPause; }
     { std::lock_guard<std::mutex> lk(guide::g_guide.m); live = guide::g_guide.live; speed = guide::g_guide.speed; top = guide::g_guide.top; }
-    if (!inGame || c.cleanScreen || g_open || g_disclaimerOpen) return;
+    if (!g_hudEdit && (!inGame || c.cleanScreen || g_open || g_disclaimerOpen)) return;
     const float sa = g_alpha;
     g_alpha = 1.f;
-    if (c.crossOn) DrawCross(dl, ImVec2(disp.x * 0.5f, disp.y * 0.5f));
+    if (c.crossOn && !g_hudEdit) DrawCross(dl, ImVec2(disp.x * 0.5f, disp.y * 0.5f));
     if (c.keysOn) {
         ImVec2 s = DrawKeys(nullptr, ImVec2(0, 0), true);
         if (s.y > 0) {
             const bool left = c.keysPos == 0 || c.keysPos == 2;
-            float y = TakeEdge(CornerEdge(c.keysPos), s.y, disp.y, c.keysOffY * S), x = 14 * S + c.keysOffX * S;
-            if (!left) x = disp.x - x - s.x;
+            float x, y;
+            if (!Placed(PL_Keys, s, disp, x, y)) { y = TakeEdge(CornerEdge(c.keysPos), s.y, disp.y, c.keysOffY * S); x = 14 * S + c.keysOffX * S; if (!left) x = disp.x - x - s.x; }
+            Boxed(WG_Count + PL_Keys, ImVec2(x, y), ImVec2(x + s.x, y + s.y));
             DrawKeys(dl, ImVec2(std::clamp(x, 0.f, std::max(0.f, disp.x - s.x)), std::clamp(y, 0.f, std::max(0.f, disp.y - s.y))), true);
         }
     }
-    if (c.speedOn && live) {
+    if (c.speedOn && (live || g_hudEdit)) {
         float h = F_Title->FontSize * c.speedScale * 2.2f, y = c.speedPos ? disp.y - c.speedOff * S - h : disp.y * 0.5f + c.speedOff * S;
-        DrawSpeed(dl, disp.x * 0.5f, std::clamp(y, 0.f, std::max(0.f, disp.y - h)), speed, top);
+        const float w = 130 * S * c.speedScale; float x = (disp.x - w) * 0.5f; y = std::clamp(y, 0.f, std::max(0.f, disp.y - h));
+        Placed(PL_Speed, ImVec2(w, h), disp, x, y);
+        Boxed(WG_Count + PL_Speed, ImVec2(x, y), ImVec2(x + w, y + h));
+        DrawSpeed(dl, x + w * 0.5f, y, speed, top);
     }
     g_alpha = sa;
 }

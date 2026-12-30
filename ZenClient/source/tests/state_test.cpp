@@ -1,5 +1,6 @@
 // Tests of settings, configs and themes. No game and no window needed.
 //   state_test <empty work folder> [old config.ini] [old config.json]
+#include "../src/native.hpp"
 #include "state.hpp"
 #include "log.hpp"
 #include "version.hpp"
@@ -74,6 +75,38 @@ int main(int argc, char** argv) {
     g_cfg.cuiBg = 5; g_cfg.espCatCol[IT_Weapon][2] = 0.125f;
     g_cuiRules["k"] = {CP_More, 3, true, false, "Orig", "Своё"};
     g_cuiPages["p"] = {2, "Заголовок"};
+    {   // the own look of an element
+        CuiLook l; CHECK(LookText(l).empty() && LookParse("") == l);
+        l.style = 11; l.edge = 2; l.edgeW = 3.5f; l.radius = 0; l.fillOn = true; l.fill[1] = 0.25f; l.sub = "а;b:c;sub:|";
+        CHECK(LookParse(LookText(l)) == l);
+        l.sub.clear(); CHECK(LookText(l).find("sub") == std::string::npos && LookText(l).find("height") == std::string::npos && LookParse(LookText(l)) == l);
+        CuiLook only; only.sub = "x"; CHECK(LookText(only) == "sub:x" && LookParse("sub:x") == only);
+        CuiLook bad = LookParse("style:99;edge:-4;width:nan;height:1e99;fill:1,2,-1,nan;accent:1,5,-5,0.5;:;x;;unknown:1;text:");
+        CHECK(bad.style == 12 && bad.edge == 0 && bad.width == 1.f && bad.height == 160.f && !bad.fillOn && bad.accOn && bad.acc[0] == 1.f && bad.acc[1] == 0.f && bad.text == 0.6f);
+        g_cuiRules["k"].native = true; g_cuiRules["k"].look = l; g_cuiRules["btn7"].look.sub = "вторая | строка";
+        g_cuiButtons = {{7, 2, CA_Bind, 0, "Бог | \"режим\"", "bind_god"}, {9, 0, CA_Tab, 12, "", ""}};
+        ConfigData a1, b1; ConfigCurrent(a1); CHECK(ConfigParse(ConfigToJson("x"), b1, &err) && ConfigCompare(a1, b1).empty() && b1.buttons == g_cuiButtons && b1.rules["k"].native);
+        b1.buttons[0].arg = 3; CHECK(ConfigCompare(a1, b1).size() == 1); b1 = a1; b1.rules["k"].look.gap = 5; CHECK(ConfigCompare(a1, b1).size() == 1); b1 = a1; b1.rules["k"].native = false; CHECK(ConfigCompare(a1, b1).size() == 1);
+        ConfigSave(); ConfigResetAll(); CHECK(g_cuiButtons.empty() && g_cuiRules.empty()); ConfigLoad();
+        CHECK(g_cuiRules["k"].native && g_cuiRules["k"].look == l && g_cuiRules["k"].label == "Своё" && g_cuiRules["btn7"].look.sub == "вторая / строка" && g_cuiButtons.size() == 2 && g_cuiButtons[0].label == "Бог / \"режим\"" && g_cuiButtons[1].arg == 12 && CuiButtonNewId() == 10);
+        std::string many = "{\"settings\":{},\"ui_buttons\":[5,{},{\"id\":3,\"where\":99,\"action\":-7,\"number\":1e30},{\"id\":3}"; for (int i = 10; i < 80; ++i) many += ",{\"id\":" + std::to_string(i) + "}";
+        CHECK(ConfigParse(many + "]}", b1, &err) && (int)b1.buttons.size() == kMaxButtons && b1.buttons[0].where == 2 && b1.buttons[0].act == 0 && b1.buttons[0].arg == 999);
+        ConfigResetAll(); g_cfg.cuiColOn[CC_Border] = true; g_cfg.cuiCol[CC_Border][1] = 0.25f; g_cfg.toastMute = 5; g_cfg.wmText = "Текст \"в\" \\ кавычках"; g_cfg.cuiBg = 5; g_cfg.espCatCol[IT_Weapon][2] = 0.125f;
+        g_cuiRules["k"] = {CP_More, 3, true, false, "Orig", "Своё"}; g_cuiPages["p"] = {2, "Заголовок"};
+    }
+    {   // screens in the game's own look
+        using W = NativeWatch; const W::Ids root{1, 2, 3, 4, 5}, shop{10, 11}, deep{20, 21, 22}, other{30, 31};
+        W w; w.See(root); w.See(root); CHECK(w.path.size() == 1); w.Start(root, false); CHECK(w.on && !w.Step(root, 0.2f) && !w.Step(shop, 0.2f) && !w.Step(deep, 0.2f) && !w.Step(shop, 0.2f) && w.Step(root, 0.2f) && !w.on);
+        w.Start(root, false); bool back = false; int n = 0; while (!back && n < 100) { back = w.Step(root, 0.2f); ++n; } CHECK(back && n > 10 && n < 20);           // nothing was opened
+        w.Reset(); w.See(root); w.See(root); w.See(other); w.See(shop); w.See(shop); w.Start(shop, false); CHECK(w.path.size() == 2);                         // a screen in between for a moment does not count
+        CHECK(!w.Step(deep, 0.2f) && w.Step(root, 0.2f) && w.path.size() == 2);                                                                              // closed straight to the first screen
+        w.See(root); w.See(root); CHECK(w.path.size() == 1);
+        w.Start(root, false); CHECK(!w.Step({1, 2, 3, 4, 5, 6, 7}, 0.2f) && !w.Step({}, 0.2f) && w.Step({1, 2, 4, 5}, 0.2f));                              // a window above it is another screen, a bought item is not
+        w.Start(root, false); CHECK(!w.Step({}, 0.2f) && w.Step(root, 0.2f));
+        w.Start(root, true); for (int i = 0; i < 50; ++i) CHECK(!w.Step(i % 2 ? root : shop, 0.2f)); w.Stop(); CHECK(!w.on && !w.Step(root, 1));               // by hand: only by hand
+        CHECK(!W::Same({1}, {1, 2}) && !W::Same({}, {}) && W::Same({1}, {1}) && !W::Same({1, 2, 9}, {1, 2, 3}));
+        srand(9); for (int k = 0; k < 20000; ++k) { W::Ids x; for (int i = 0; i < 6; ++i) if (rand() % 2) x.push_back(i + rand() % 3 * 10); std::sort(x.begin(), x.end()); int a = rand() % 5; if (a == 0) w.Start(x, rand() % 5 == 0); else if (a == 1) w.See(x); else if (a == 2 && rand() % 9 == 0) w.Stop(); else w.Step(x, 0.2f); if (w.path.size() > 16) { CHECK(false); break; } }
+    }
     ConfigData a, b;
     ConfigCurrent(a);
     CHECK(ConfigParse(ConfigToJson("Имя", "Описание\nв две строки"), b, &err));
@@ -226,7 +259,7 @@ int main(int argc, char** argv) {
         std::sort(names.begin(), names.end());
         CHECK(names.size() > 150 && std::unique(names.begin(), names.end()) == names.end());
         for (int k : {0, VK_LBUTTON, VK_RBUTTON, VK_ESCAPE, VK_LWIN, VK_SHIFT, 255, 300, -1}) CHECK(!KeyBindable(k));
-        for (int i = 0; i < BA_Count; ++i) { CHECK(kBinds[i].key && kBinds[i].name && (kBinds[i].flag != nullptr) == ((i >= BA_God && i < BA_Rewind) || i == BA_Guide || i == BA_Crosshair)); CHECK(ConfigSetByName(kBinds[i].key, std::to_string(VK_F1 + i))); CHECK(g_cfg.binds[i] == VK_F1 + i); }
+        for (int i = 0; i < BA_Count; ++i) { CHECK(kBinds[i].key && kBinds[i].name && (kBinds[i].flag != nullptr) == ((i >= BA_God && i < BA_Rewind) || i == BA_Guide || i == BA_Crosshair || i == BA_Navi || i == BA_Helper || i == BA_FoeWays || i == BA_Ghost)); CHECK(ConfigSetByName(kBinds[i].key, std::to_string(VK_F1 + i))); CHECK(g_cfg.binds[i] == VK_F1 + i); }
         ConfigSave(); std::fill(std::begin(g_cfg.binds), std::end(g_cfg.binds), 0); ConfigLoad();
         for (int i = 0; i < BA_Count; ++i) CHECK(g_cfg.binds[i] == VK_F1 + i);
         std::string js = ConfigToJson("");
